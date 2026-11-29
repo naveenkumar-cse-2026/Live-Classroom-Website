@@ -1,6 +1,14 @@
 import { store } from './store.js';
 import { runAiPrecheckGrader } from './ai-engine.js';
 import {
+  OFFICIAL_TIMETABLE_META,
+  OFFICIAL_PERIOD_TIMINGS,
+  OFFICIAL_COURSES,
+  OFFICIAL_TIMETABLE_SLOTS,
+  validateOfficialTimetable,
+  getOfficialISTStatus,
+} from './official-timetable.js';
+import {
   esc,
   showToast,
   openModal,
@@ -15,6 +23,7 @@ import {
 let activeCameraStream = null;
 let timetableLiveTimer = null;
 let selectedTimetableDay = null; // null defaults to current IST day
+let studentTimetableTab = 'daily'; // 'daily' | 'weekly' | 'stats'
 
 export function cleanupStudentViews() {
   if (timetableLiveTimer) {
@@ -391,63 +400,175 @@ export function renderStudentHome(container) {
     `);
   });
 
-  // Dynamic Timetable Engine
-  const daysOfWeek = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  // Dynamic Official CSE 1-A Timetable Engine
+  const daysOfWeek = OFFICIAL_TIMETABLE_META.workingDays;
+  const validationSummary = validateOfficialTimetable();
+
+  function openCourseFacultyModal(slot) {
+    if (!slot) return;
+    openModal(`
+      <div class="rounded-2xl bg-white border border-indigo-100 shadow-xl overflow-hidden">
+        <div class="px-5 py-4 border-b border-indigo-100 bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] text-white flex items-center justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="px-2 py-0.5 rounded-full bg-white/20 font-code text-[11px] font-semibold">${esc(slot.shortName)}</span>
+              ${slot.courseCode ? `<span class="font-code text-xs text-indigo-100">${esc(slot.courseCode)}</span>` : '<span class="font-code text-xs text-indigo-100">Library Session</span>'}
+              <span class="px-2 py-0.5 rounded-full bg-white/15 font-code text-[10px]">${esc(slot.sessionType)}</span>
+            </div>
+            <h3 class="font-headline text-lg font-bold mt-1">${esc(slot.title)}</h3>
+          </div>
+          <button type="button" data-close-modal class="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+        <div class="p-5 space-y-4 text-xs">
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <span class="text-slate-400 block">Schedule</span>
+              <span class="font-code font-semibold text-[#1E1B4B] mt-0.5 block">${esc(OFFICIAL_TIMETABLE_META.dayLabels[slot.day] || slot.day)} • Period ${slot.period}</span>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <span class="text-slate-400 block">Timing (IST)</span>
+              <span class="font-code font-semibold text-[#1E1B4B] mt-0.5 block">${esc(slot.start)} – ${esc(slot.end)}</span>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+              <span class="text-slate-400 block">Credits</span>
+              <span class="font-code font-semibold text-[#4F46E5] mt-0.5 block">${slot.credits !== null && slot.credits !== undefined ? `${slot.credits} Credits` : 'Not specified'}</span>
+            </div>
+          </div>
+
+          ${slot.room ? `
+            <div class="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200 flex items-center gap-2 text-[#1E1B4B]">
+              <span class="material-symbols-outlined text-[#4F46E5] text-[18px]">meeting_room</span>
+              <span>Laboratory / Venue: <strong class="font-code">${esc(slot.room)}</strong></span>
+            </div>
+          ` : ''}
+
+          <div class="space-y-2">
+            <h4 class="font-headline text-sm font-bold text-[#1E1B4B]">${slot.isTeam ? 'Faculty Team' : 'Assigned Faculty'}</h4>
+            <div class="space-y-2">
+              ${(slot.faculty || []).map((f) => `
+                <div class="p-3 rounded-xl bg-white border border-indigo-100 flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-full bg-indigo-50 text-[#4F46E5] font-headline font-bold flex items-center justify-center text-xs">
+                      ${esc(f.name.split(' ').slice(-1)[0]?.[0] || 'F')}
+                    </div>
+                    <div>
+                      <div class="font-semibold text-[#1E1B4B]">${esc(f.name)}</div>
+                      <div class="text-[11px] font-code text-slate-500">${esc(f.designation)}</div>
+                    </div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `);
+  }
 
   function renderTimetableEngine() {
     const ist = getISTDateInfo();
     const isWeekend = ist.day === 'Sat' || ist.day === 'Sun';
     const activeDay = selectedTimetableDay || (isWeekend ? 'Mon' : ist.day);
     const isTodayActive = !isWeekend && activeDay.toLowerCase() === ist.day.toLowerCase();
+    const istStatus = getOfficialISTStatus(OFFICIAL_TIMETABLE_SLOTS, ist);
 
-    // Filter periods strictly for active day
-    const daySlots = (timetable || []).filter((s) => (s.day || '').toLowerCase() === activeDay.toLowerCase());
-    daySlots.sort((a, b) => {
-      const pA = parseSlotMinutes(a.slot) || { start: (a.period || 0) * 60 };
-      const pB = parseSlotMinutes(b.slot) || { start: (b.period || 0) * 60 };
-      return pA.start - pB.start;
-    });
+    // Filter official periods strictly for active day
+    const daySlots = OFFICIAL_TIMETABLE_SLOTS
+      .filter((s) => s.day.toLowerCase() === activeDay.toLowerCase())
+      .sort((a, b) => a.period - b.period);
 
     // Update Hero Banner
     const heroClock = container.querySelector('#heroClockText');
     const heroDayDate = container.querySelector('#heroDayDateText');
     const heroSummary = container.querySelector('#heroPeriodSummaryText');
     if (heroClock) heroClock.textContent = `${ist.timeStr} IST`;
-    if (heroDayDate) heroDayDate.textContent = ist.dateStr;
+    if (heroDayDate) heroDayDate.textContent = `${ist.dateStr} • ${OFFICIAL_TIMETABLE_META.className}`;
 
     if (heroSummary) {
-      if (isWeekend) {
-        heroSummary.textContent = `🏖️ Weekend / Campus Holiday • Showing Monday's timetable`;
-      } else if (ist.currentMinutes < 560) {
-        heroSummary.textContent = `🌅 Classes begin at 9:20 AM IST • Period 1 up next in ${560 - ist.currentMinutes}m`;
-      } else if (ist.currentMinutes >= 720 && ist.currentMinutes < 770) {
-        heroSummary.textContent = `🍽️ College Lunch Break (12:00 – 12:50 PM) • Regular class begins at 12:50 PM (${770 - ist.currentMinutes}m remaining)`;
-      } else if (ist.currentMinutes >= 990) {
-        heroSummary.textContent = '✨ All 7 periods completed for today! (9:20 AM – 4:30 PM)';
+      if (istStatus.status === 'WEEKEND') {
+        heroSummary.textContent = 'No Regular Classes Today • Showing Monday schedule';
+      } else if (istStatus.status === 'BEFORE_CLASSES') {
+        heroSummary.textContent = `Classes Start at 9:20 AM • Period 1 in ${560 - ist.currentMinutes}m`;
+      } else if (istStatus.status === 'LUNCH_BREAK') {
+        heroSummary.textContent = `LUNCH BREAK – 12:00 PM to 12:50 PM (${770 - ist.currentMinutes}m left)`;
+      } else if (istStatus.status === 'SHORT_BREAK') {
+        heroSummary.textContent = `SHORT BREAK – 2:35 PM to 2:50 PM (${890 - ist.currentMinutes}m left)`;
+      } else if (istStatus.status === 'COMPLETED') {
+        heroSummary.textContent = "Today's Classes Completed • 9:20 AM – 4:30 PM";
+      } else if (istStatus.currentPeriod) {
+        const left = istStatus.currentPeriod.endMin - ist.currentMinutes;
+        heroSummary.textContent = `LIVE Period ${istStatus.currentPeriod.period}: ${istStatus.currentPeriod.display} • ${left}m left`;
       } else {
-        const liveSlot = daySlots.find((s) => {
-          const t = parseSlotMinutes(s.slot);
-          return t && ist.currentMinutes >= t.start && ist.currentMinutes < t.end;
-        });
-        if (liveSlot) {
-          const t = parseSlotMinutes(liveSlot.slot);
-          const left = t ? t.end - ist.currentMinutes : 0;
-          heroSummary.textContent = `🟢 LIVE NOW: ${liveSlot.title} • ${left}m remaining`;
-        } else {
-          heroSummary.textContent = `Today's Schedule: ${daySlots.length} Periods Scheduled`;
-        }
+        heroSummary.textContent = `${OFFICIAL_TIMETABLE_META.department} • 7 Periods`;
       }
     }
 
     const host = container.querySelector('#timetableDynamicSection');
     if (!host) return;
 
-    // Day Selector Tabs
+    // Current & Next Period Cards (Today)
+    const curP = istStatus.currentPeriod;
+    const nxtP = istStatus.nextPeriod;
+    const liveStatusCardsHtml = `
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="student-card card-3d p-4 border-l-4 ${istStatus.activeBreak ? 'border-l-amber-500 bg-amber-50/40' : curP ? 'border-l-emerald-500 bg-emerald-50/30' : 'border-l-indigo-400'}">
+          <span class="font-code text-[10px] uppercase tracking-wider text-slate-500 block">Current Status</span>
+          ${istStatus.activeBreak ? `
+            <div class="font-headline text-sm font-bold text-amber-800 mt-1">${esc(istStatus.bannerText)}</div>
+            <p class="text-[11px] text-amber-700 mt-0.5">No academic class running during break</p>
+          ` : curP ? `
+            <div class="flex items-center justify-between gap-2 mt-1">
+              <span class="font-headline text-sm font-bold text-[#1E1B4B]">Period ${curP.period}: ${esc(curP.display)}</span>
+              <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-code text-[10px] font-semibold">LIVE</span>
+            </div>
+            <p class="text-[11px] text-slate-600 mt-0.5">${esc(curP.title)} ${curP.courseCode ? `(${esc(curP.courseCode)})` : ''}</p>
+            <p class="text-[11px] font-code text-[#4F46E5] mt-1">${esc(curP.start)} – ${esc(curP.end)} • ${esc(curP.facultyText)}</p>
+          ` : `
+            <div class="font-headline text-sm font-bold text-[#1E1B4B] mt-1">${esc(istStatus.bannerText)}</div>
+            <p class="text-[11px] text-slate-500 mt-0.5">${OFFICIAL_TIMETABLE_META.className}</p>
+          `}
+        </div>
+
+        <div class="student-card card-3d p-4 border-l-4 border-l-[#4F46E5]">
+          <span class="font-code text-[10px] uppercase tracking-wider text-slate-500 block">Next Period</span>
+          ${nxtP ? `
+            <div class="flex items-center justify-between gap-2 mt-1">
+              <span class="font-headline text-sm font-bold text-[#1E1B4B]">Period ${nxtP.period}: ${esc(nxtP.display)}</span>
+              <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-[#4F46E5] font-code text-[10px] font-semibold">${esc(nxtP.start)}</span>
+            </div>
+            <p class="text-[11px] text-slate-600 mt-0.5">${esc(nxtP.title)} ${nxtP.courseCode ? `(${esc(nxtP.courseCode)})` : ''}</p>
+            <p class="text-[11px] font-code text-slate-500 mt-1">${esc(nxtP.facultyText)}</p>
+          ` : `
+            <div class="font-headline text-sm font-bold text-[#1E1B4B] mt-1">${istStatus.status === 'WEEKEND' ? 'No Regular Classes Today' : "Today's Classes Completed"}</div>
+            <p class="text-[11px] text-slate-500 mt-0.5">Next regular classes resume at 9:20 AM IST (Mon–Fri)</p>
+          `}
+        </div>
+      </div>
+    `;
+
+    // View Switcher (Today's Timetable | Full Weekly Timetable | Courses & Credits)
+    const viewTabsHtml = `
+      <div class="flex items-center gap-1.5 p-1 rounded-xl bg-indigo-50/90 border border-indigo-100 overflow-x-auto no-scrollbar">
+        <button type="button" data-tt-tab="daily" class="btn-3d flex-1 px-3 py-1.5 rounded-lg text-xs font-label whitespace-nowrap ${studentTimetableTab === 'daily' ? 'bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white font-semibold shadow-xs' : 'text-slate-600'}">
+          Today's Timetable
+        </button>
+        <button type="button" data-tt-tab="weekly" class="btn-3d flex-1 px-3 py-1.5 rounded-lg text-xs font-label whitespace-nowrap ${studentTimetableTab === 'weekly' ? 'bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white font-semibold shadow-xs' : 'text-slate-600'}">
+          Full Weekly (Mon–Fri)
+        </button>
+        <button type="button" data-tt-tab="stats" class="btn-3d flex-1 px-3 py-1.5 rounded-lg text-xs font-label whitespace-nowrap ${studentTimetableTab === 'stats' ? 'bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white font-semibold shadow-xs' : 'text-slate-600'}">
+          Courses &amp; Credits
+        </button>
+      </div>
+    `;
+
+    // Day Selector Tabs (for Daily view)
     const dayPillsHtml = `
-      <div class="flex items-center justify-between gap-1 overflow-x-auto pb-1 no-scrollbar">
-        <button type="button" data-select-day="today" class="px-3 py-1.5 rounded-full text-xs font-label transition-all shrink-0 ${selectedTimetableDay === null || selectedTimetableDay.toLowerCase() === ist.day.toLowerCase()
-        ? 'bg-[#4A90E2] text-white shadow-sm font-semibold'
-        : 'bg-white/80 border border-glass-border text-[#64748B] hover:text-[#172B4D]'
+      <div class="flex items-center justify-between gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+        <button type="button" data-select-day="today" class="btn-3d px-3 py-1.5 rounded-full text-xs font-label transition-all shrink-0 ${selectedTimetableDay === null || selectedTimetableDay.toLowerCase() === ist.day.toLowerCase()
+        ? 'bg-[#4F46E5] text-white shadow-xs font-semibold'
+        : 'bg-white border border-indigo-100 text-slate-600 hover:text-[#1E1B4B]'
       }">
           Today (${ist.day})
         </button>
@@ -455,9 +576,9 @@ export function renderStudentHome(container) {
         const isSelected = activeDay.toLowerCase() === d.toLowerCase();
         const isCurrentDay = d.toLowerCase() === ist.day.toLowerCase();
         return `
-            <button type="button" data-select-day="${d}" class="px-3 py-1.5 rounded-full text-xs font-label transition-all shrink-0 ${isSelected && (selectedTimetableDay !== null || isWeekend)
-            ? 'bg-[#4A90E2] text-white shadow-sm font-semibold'
-            : 'bg-white/80 border border-glass-border text-[#64748B] hover:text-[#172B4D]'
+            <button type="button" data-select-day="${d}" class="btn-3d px-3 py-1.5 rounded-full text-xs font-label transition-all shrink-0 ${isSelected && (selectedTimetableDay !== null || isWeekend)
+            ? 'bg-[#4F46E5] text-white shadow-xs font-semibold'
+            : 'bg-white border border-indigo-100 text-slate-600 hover:text-[#1E1B4B]'
           }">
               ${d} ${isCurrentDay ? '•' : ''}
             </button>
@@ -466,246 +587,197 @@ export function renderStudentHome(container) {
       </div>
     `;
 
-    // Special state alerts
-    let stateBannerHtml = '';
-    if (isTodayActive) {
-      if (ist.currentMinutes < 560) {
-        stateBannerHtml = `
-          <div class="p-3 rounded-xl bg-blue-500/10 border border-blue-500/25 flex items-center gap-2.5 text-xs text-blue-700">
-            <span class="material-symbols-outlined text-[20px] text-blue-500 shrink-0">wb_twilight</span>
-            <span>Classes begin at <strong>9:20 AM IST</strong>. Today's first period is UP NEXT.</span>
-          </div>
-        `;
-      } else if (ist.currentMinutes >= 720 && ist.currentMinutes < 770) {
-        stateBannerHtml = `
-          <div class="p-3.5 rounded-xl bg-gradient-to-r from-amber-500/15 to-orange-500/15 border border-amber-500/35 flex items-center justify-between text-xs text-amber-900">
-            <div class="flex items-center gap-2.5">
-              <span class="material-symbols-outlined text-[22px] text-amber-600">restaurant</span>
-              <div>
-                <p class="font-semibold">🍽️ Lunch Break in Progress (12:00 PM – 12:50 PM)</p>
-                <p class="text-[11px] text-amber-700">Regular class starts at 12:50 PM IST (${770 - ist.currentMinutes}m remaining)</p>
-              </div>
-            </div>
-          </div>
-        `;
-      } else if (ist.currentMinutes >= 990) {
-        stateBannerHtml = `
-          <div class="p-3 rounded-xl bg-slate-500/10 border border-slate-300 flex items-center gap-2.5 text-xs text-slate-700">
-            <span class="material-symbols-outlined text-[20px] text-slate-500 shrink-0">task_alt</span>
-            <span>All 7 college periods for today have finished. See you tomorrow!</span>
-          </div>
-        `;
-      }
-    } else if (isWeekend && (selectedTimetableDay === null || selectedTimetableDay === ist.day)) {
-      stateBannerHtml = `
-        <div class="p-4 rounded-xl bg-white/80 border border-dashed border-[#4A90E2]/30 text-center space-y-1">
-          <p class="font-headline text-sm font-semibold text-[#172B4D]">🏖️ Weekend / Campus Holiday</p>
-          <p class="text-xs text-[#64748B]">No classes scheduled for ${ist.day}. Showing Monday's timetable above.</p>
-        </div>
-      `;
-    }
-
-    // Render Period Cards
-    let foundNextUpcoming = false;
-    let periodsHtml = '';
-
-    if (daySlots.length === 0) {
-      periodsHtml = `
-        <div class="p-5 rounded-xl bg-white/60 border border-dashed border-[#4A90E2]/25 text-center text-xs text-[#64748B]">
-          No periods scheduled for ${activeDay}.
-        </div>
-      `;
-    } else {
-      periodsHtml = daySlots.map((slot, index) => {
-        const timing = parseSlotMinutes(slot.slot);
-        let badgeHtml = '';
-        let cardStyle = 'bg-white/85 border border-[#4A90E2]/15 shadow-sm';
-        let countdownInfo = '';
-
-        if (isTodayActive && timing) {
-          if (ist.currentMinutes >= timing.start && ist.currentMinutes < timing.end) {
-            // LIVE NOW
-            const left = timing.end - ist.currentMinutes;
-            badgeHtml = `
-              <span class="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-600 font-label text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-[0_0_12px_rgba(16,185,129,0.2)]">
-                <span class="relative flex h-2 w-2">
-                  <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                </span>
-                LIVE NOW
-              </span>
-            `;
-            countdownInfo = `<span class="font-code text-xs text-emerald-600 font-semibold">${left}m left</span>`;
-            cardStyle = 'bg-gradient-to-r from-emerald-50/95 via-white to-emerald-50/50 border-2 border-emerald-500 shadow-[0_4px_20px_rgba(16,185,129,0.2)] ring-2 ring-emerald-500/20';
-          } else if (ist.currentMinutes >= timing.end) {
-            // COMPLETED
-            badgeHtml = `
-              <span class="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-400 font-code text-[10px] inline-flex items-center gap-1">
-                <span class="material-symbols-outlined text-[13px]">check_circle</span>
-                COMPLETED
-              </span>
-            `;
-            cardStyle = 'bg-white/60 border border-slate-200/80 opacity-70';
-          } else if (ist.currentMinutes < timing.start) {
-            if (!foundNextUpcoming) {
-              foundNextUpcoming = true;
-              // UP NEXT
-              const startsIn = timing.start - ist.currentMinutes;
-              badgeHtml = `
-                <span class="px-2.5 py-1 rounded-full bg-blue-500/15 border border-blue-500/35 text-blue-600 font-label text-[11px] font-semibold inline-flex items-center gap-1 shadow-sm">
-                  <span class="material-symbols-outlined text-xs">schedule</span>
-                  UP NEXT
-                </span>
-              `;
-              countdownInfo = `<span class="font-code text-xs text-blue-600 font-medium">Starts in ${startsIn}m</span>`;
-              cardStyle = 'bg-gradient-to-r from-blue-50/90 via-white to-blue-50/40 border border-blue-500/40 shadow-sm';
-            } else {
-              // UPCOMING
-              badgeHtml = `
-                <span class="px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-600 font-code text-[10px]">
-                  UPCOMING
-                </span>
-              `;
-              cardStyle = 'bg-white/85 border border-[#4A90E2]/15';
-            }
-          }
-        } else {
-          badgeHtml = `
-            <span class="px-2 py-0.5 rounded-full bg-[#E6F4FF] border border-[#4A90E2]/20 text-neon-purple font-code text-[10px]">
-              PERIOD ${slot.period || (index + 1)}
+    // Daily Timeline (Periods 1..3, Lunch Break, Periods 4..5, Short Break, Periods 6..7)
+    const renderBreakCard = (brk) => {
+      const isActiveBreak = isTodayActive && ist.currentMinutes >= brk.startMin && ist.currentMinutes < brk.endMin;
+      return `
+        <article class="p-3.5 rounded-xl border ${isActiveBreak ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-400/25 shadow-sm' : 'bg-amber-50/40 border-amber-200/80'} flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[18px]">${brk.key === 'LUNCH' ? 'restaurant' : 'coffee'}</span>
             </span>
-          `;
-        }
-
-        // Insert Lunch Break Timeline Item (12:00 PM – 12:50 PM) in chronological order right before Period 4
-        let lunchTimelineItem = '';
-        if (slot.period === 4 || index === 3) {
-          let lunchCardStyle = 'bg-white/85 border border-[#4A90E2]/15 shadow-sm';
-          let lunchBadgeHtml = '';
-          let lunchCountdown = '';
-
-          if (isTodayActive) {
-            if (ist.currentMinutes >= 720 && ist.currentMinutes < 770) {
-              const left = 770 - ist.currentMinutes;
-              lunchBadgeHtml = `
-                <span class="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-700 font-label text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-[0_0_12px_rgba(245,158,11,0.25)]">
-                  <span class="relative flex h-2 w-2">
-                    <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                    <span class="relative inline-flex rounded-full h-2 w-2 bg-amber-500"></span>
-                  </span>
-                  LUNCH IN PROGRESS
-                </span>
-              `;
-              lunchCountdown = `<span class="font-code text-xs text-amber-700 font-semibold">${left}m left</span>`;
-              lunchCardStyle = 'bg-gradient-to-r from-amber-50/95 via-white to-amber-50/50 border-2 border-amber-500 shadow-[0_4px_20px_rgba(245,158,11,0.2)] ring-2 ring-amber-500/20';
-            } else if (ist.currentMinutes >= 770) {
-              lunchBadgeHtml = `
-                <span class="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-400 font-code text-[10px] inline-flex items-center gap-1">
-                  <span class="material-symbols-outlined text-[13px]">check_circle</span>
-                  COMPLETED
-                </span>
-              `;
-              lunchCardStyle = 'bg-white/60 border border-slate-200/80 opacity-70';
-            } else if (ist.currentMinutes < 720) {
-              if (!foundNextUpcoming && ist.currentMinutes >= 670) {
-                foundNextUpcoming = true;
-                const startsIn = 720 - ist.currentMinutes;
-                lunchBadgeHtml = `
-                  <span class="px-2.5 py-1 rounded-full bg-blue-500/15 border border-blue-500/35 text-blue-600 font-label text-[11px] font-semibold inline-flex items-center gap-1 shadow-sm">
-                    <span class="material-symbols-outlined text-xs">schedule</span>
-                    UP NEXT
-                  </span>
-                `;
-                lunchCountdown = `<span class="font-code text-xs text-blue-600 font-medium">Starts in ${startsIn}m</span>`;
-                lunchCardStyle = 'bg-gradient-to-r from-blue-50/90 via-white to-blue-50/40 border border-blue-500/40 shadow-sm';
-              } else {
-                lunchBadgeHtml = `
-                  <span class="px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-600 font-code text-[10px]">
-                    UPCOMING
-                  </span>
-                `;
-                lunchCardStyle = 'bg-white/85 border border-[#4A90E2]/15';
-              }
-            }
-          } else {
-            lunchBadgeHtml = `
-              <span class="px-2 py-0.5 rounded-full bg-[#E6F4FF] border border-[#4A90E2]/20 text-neon-purple font-code text-[10px]">
-                SCHEDULED BREAK
-              </span>
-            `;
-          }
-
-          lunchTimelineItem = `
-            <article class="p-4 rounded-xl ${lunchCardStyle} transition-all space-y-2">
-              <div class="flex items-start justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="flex items-center gap-2 flex-wrap mb-1">
-                    ${lunchBadgeHtml}
-                    <span class="font-code text-[11px] text-amber-600 font-medium uppercase">BREAK • CAMPUS DINING</span>
-                    ${lunchCountdown}
-                  </div>
-                  <h3 class="font-headline text-sm font-semibold text-[#172B4D] leading-tight flex items-center gap-1.5">
-                    <span class="material-symbols-outlined text-[18px] text-amber-500">restaurant</span>
-                    Lunch Break
-                  </h3>
-                  <p class="text-xs text-[#64748B] mt-1">College Cafeteria &amp; Dining Hall • Regular class resumes at 12:50 PM</p>
-                </div>
-                <span class="font-code text-xs text-[#172B4D] bg-[#F0F8FF] px-2.5 py-1 rounded-md border border-glass-border shrink-0 font-medium">
-                  12:00 PM – 12:50 PM
-                </span>
+            <div class="min-w-0">
+              <div class="flex items-center gap-2">
+                <span class="font-headline text-xs sm:text-sm font-bold text-amber-900">${esc(brk.label)}</span>
+                ${isActiveBreak ? `<span class="px-2 py-0.5 rounded-full bg-amber-500 text-white font-code text-[10px] font-semibold">ACTIVE</span>` : ''}
               </div>
-            </article>
-          `;
-        }
-
-        const displaySlot = (slot.slot === '12:50 - 13:45') ? '12:50 PM – 1:45 PM' : esc(slot.slot);
-
-        return `
-          ${lunchTimelineItem}
-          <article class="p-4 rounded-xl ${cardStyle} transition-all space-y-2">
-            <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0">
-                <div class="flex items-center gap-2 flex-wrap mb-1">
-                  ${badgeHtml}
-                  <span class="font-code text-[11px] text-neon-purple font-medium uppercase">${esc(slot.day)} • ${esc(slot.code || '')}</span>
-                  ${countdownInfo}
-                </div>
-                <h3 class="font-headline text-sm font-semibold text-[#172B4D] leading-tight">${esc(slot.title)}</h3>
-                <p class="text-xs text-[#64748B] mt-1">${esc(slot.instructor || '')} ${slot.room ? `• <span class="font-medium text-[#172B4D]/75">${esc(slot.room)}</span>` : ''}</p>
-              </div>
-              <span class="font-code text-xs text-[#172B4D] bg-[#F0F8FF] px-2.5 py-1 rounded-md border border-glass-border shrink-0 font-medium">
-                ${displaySlot}
-              </span>
+              <p class="text-[11px] font-code text-amber-800/80">${esc(brk.banner)}</p>
             </div>
-          </article>
-        `;
-      }).join('');
-    }
+          </div>
+          <span class="font-code text-[11px] px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-amber-900 shrink-0 font-medium">${esc(brk.start)} – ${esc(brk.end)}</span>
+        </article>
+      `;
+    };
 
-    host.innerHTML = `
-      <div class="flex items-center justify-between">
-        <div>
-          <h2 class="font-headline text-title-lg text-[#172B4D]">Live &amp; Scheduled Classes</h2>
-          <p class="text-xs text-[#64748B]">${activeDay}'s Schedule • ${daySlots.length} Periods</p>
+    const dailyTimelineHtml = OFFICIAL_PERIOD_TIMINGS.map((row) => {
+      if (row.kind === 'BREAK') return renderBreakCard(row);
+      const slot = daySlots.find((s) => s.period === row.period);
+      if (!slot) return '';
+      const isLive = isTodayActive && istStatus.currentPeriod?.id === slot.id;
+      const isDone = isTodayActive && ist.currentMinutes >= slot.endMin;
+      const isLab = slot.sessionType === 'LAB';
+      return `
+        <article data-open-course-slot="${esc(slot.id)}" class="student-card card-3d p-4 cursor-pointer transition-all ${isLive ? 'border-2 border-emerald-500 ring-2 ring-emerald-500/20 bg-emerald-50/30' : isDone ? 'opacity-70' : ''}">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap mb-1">
+                <span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${isLive ? 'bg-emerald-500 text-white' : 'bg-indigo-50 text-[#4F46E5] border border-indigo-200'}">
+                  Period ${slot.period}
+                </span>
+                ${isLab ? `<span class="px-2 py-0.5 rounded-full bg-purple-100 text-[#7C3AED] border border-purple-200 font-code text-[10px] font-semibold">LAB</span>` : ''}
+                ${slot.room ? `<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-code text-[10px]">${esc(slot.room)}</span>` : ''}
+                ${slot.courseCode ? `<span class="font-code text-[10px] text-slate-400">${esc(slot.courseCode)}</span>` : ''}
+              </div>
+              <h3 class="font-headline text-sm font-bold text-[#1E1B4B]">${esc(slot.display)} <span class="font-normal text-xs text-slate-500">— ${esc(slot.title)}</span></h3>
+              <p class="text-[11px] text-slate-600 mt-1">${esc(slot.facultyText)}</p>
+            </div>
+            <span class="font-code text-[11px] px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[#1E1B4B] shrink-0 font-medium">
+              ${esc(slot.start)} – ${esc(slot.end)}
+            </span>
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    // Full Weekly Grid (Mon–Fri × 7 Periods + Break Rows)
+    const weeklyGridHtml = `
+      <div class="student-card overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full min-w-[760px] text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-indigo-50/80 border-b border-indigo-100 font-code text-[11px] text-slate-600">
+                <th class="p-3 w-36">Timing</th>
+                ${daysOfWeek.map((d) => {
+                  const isTodayCol = !isWeekend && d === ist.day;
+                  return `<th class="p-3 text-center ${isTodayCol ? 'bg-[#4F46E5] text-white' : ''}">${OFFICIAL_TIMETABLE_META.dayLabels[d]} ${isTodayCol ? '(Today)' : ''}</th>`;
+                }).join('')}
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-indigo-100/70">
+              ${OFFICIAL_PERIOD_TIMINGS.map((row) => {
+                if (row.kind === 'BREAK') {
+                  return `
+                    <tr class="bg-amber-50/70">
+                      <td class="p-2.5 font-code text-[11px] font-semibold text-amber-900">${esc(row.start)} – ${esc(row.end)}</td>
+                      <td colspan="5" class="p-2.5 text-center font-headline text-xs font-bold text-amber-900 tracking-wide">
+                        ${esc(row.banner)}
+                      </td>
+                    </tr>
+                  `;
+                }
+                return `
+                  <tr>
+                    <td class="p-2.5 bg-slate-50/80 font-code text-[11px] text-slate-600">
+                      <div class="font-semibold text-[#1E1B4B]">Period ${row.period}</div>
+                      <div class="text-[10px]">${esc(row.start)} – ${esc(row.end)}</div>
+                    </td>
+                    ${daysOfWeek.map((d) => {
+                      const cell = OFFICIAL_TIMETABLE_SLOTS.find((s) => s.day === d && s.period === row.period);
+                      const isTodayCol = !isWeekend && d === ist.day;
+                      const isLiveCell = isTodayCol && istStatus.currentPeriod?.id === cell?.id;
+                      const isLab = cell?.sessionType === 'LAB';
+                      return `
+                        <td class="p-1.5 align-top ${isTodayCol ? 'bg-indigo-50/35' : ''}">
+                          ${cell ? `
+                            <button type="button" data-open-course-slot="${esc(cell.id)}" class="w-full text-left p-2 rounded-lg border transition-all ${isLiveCell ? 'bg-emerald-50 border-emerald-500 ring-1 ring-emerald-500' : isLab ? 'bg-purple-50/70 border-purple-200 hover:border-purple-400' : 'bg-white border-indigo-100 hover:border-indigo-300'}">
+                              <div class="flex items-center justify-between gap-1">
+                                <span class="font-headline font-bold text-[11px] text-[#1E1B4B]">${esc(cell.display)}</span>
+                                ${isLab ? `<span class="font-code text-[9px] px-1 rounded bg-purple-100 text-[#7C3AED]">LAB</span>` : ''}
+                              </div>
+                              <span class="block text-[10px] text-slate-500 truncate mt-0.5">${esc(cell.courseCode || 'Library')}</span>
+                            </button>
+                          ` : ''}
+                        </td>
+                      `;
+                    }).join('')}
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
         </div>
-        <span class="font-code text-xs px-2.5 py-1 rounded-full bg-[#E6F4FF] text-neon-purple border border-[#4A90E2]/20 font-medium">
-          ${isTodayActive ? 'Today' : activeDay}
-        </span>
-      </div>
-
-      ${dayPillsHtml}
-      ${stateBannerHtml}
-      <div class="space-y-3">
-        ${periodsHtml}
       </div>
     `;
 
-    // Attach Day selector listeners
+    // Courses, Credits & Weekly Period Statistics
+    const coursesStatsHtml = `
+      <div class="student-card overflow-hidden">
+        <div class="p-4 border-b border-indigo-100 bg-indigo-50/50 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="font-headline text-sm font-bold text-[#1E1B4B]">Official Courses, Faculty &amp; Credits</h3>
+            <p class="text-[11px] text-slate-500">${esc(OFFICIAL_TIMETABLE_META.department)} • ${esc(OFFICIAL_TIMETABLE_META.className)} • Effective ${esc(OFFICIAL_TIMETABLE_META.effectiveDate)}</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-code text-[11px] font-semibold">
+            ${validationSummary.totalPeriods} / ${validationSummary.expectedTotalPeriods} Weekly Periods
+          </span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full min-w-[600px] text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200 font-code text-[10px] uppercase text-slate-500">
+                <th class="p-3">Code</th>
+                <th class="p-3">Subject</th>
+                <th class="p-3">Faculty</th>
+                <th class="p-3 text-center">Credits</th>
+                <th class="p-3 text-center">Periods / Wk</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              ${validationSummary.courseValidation.map((c) => `
+                <tr class="hover:bg-indigo-50/30">
+                  <td class="p-3 font-code text-[#4F46E5] font-semibold">${esc(c.courseCode || '—')}</td>
+                  <td class="p-3">
+                    <div class="font-semibold text-[#1E1B4B]">${esc(c.title)}</div>
+                    <div class="font-code text-[10px] text-slate-500">${esc(c.shortName)}</div>
+                  </td>
+                  <td class="p-3 text-slate-700">${c.faculty.map((f) => `${esc(f.name)} (${esc(f.designation)})`).join('<br/>')}</td>
+                  <td class="p-3 text-center font-code">${c.credits !== null ? c.credits : 'Not specified'}</td>
+                  <td class="p-3 text-center font-code font-bold text-[#1E1B4B]">${c.actualPeriods}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    host.innerHTML = `
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <div>
+          <h2 class="font-headline text-base font-bold text-[#1E1B4B]">Official CSE 1-A Timetable</h2>
+          <p class="text-xs text-slate-500">${esc(OFFICIAL_TIMETABLE_META.academicYear)} (${esc(OFFICIAL_TIMETABLE_META.semester)}) • Effective ${esc(OFFICIAL_TIMETABLE_META.effectiveDate)}</p>
+        </div>
+        <span class="font-code text-[11px] px-2.5 py-1 rounded-full bg-indigo-50 text-[#4F46E5] border border-indigo-200 font-semibold">
+          ${isTodayActive ? `Today (${ist.day})` : activeDay}
+        </span>
+      </div>
+
+      ${liveStatusCardsHtml}
+      ${viewTabsHtml}
+      ${studentTimetableTab === 'daily' ? `${dayPillsHtml}<div class="space-y-2.5">${dailyTimelineHtml}</div>` : ''}
+      ${studentTimetableTab === 'weekly' ? weeklyGridHtml : ''}
+      ${studentTimetableTab === 'stats' ? coursesStatsHtml : ''}
+    `;
+
+    host.querySelectorAll('[data-tt-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        studentTimetableTab = btn.dataset.ttTab;
+        renderTimetableEngine();
+      });
+    });
+
     host.querySelectorAll('[data-select-day]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const d = btn.dataset.selectDay;
         selectedTimetableDay = d === 'today' ? null : d;
         renderTimetableEngine();
+      });
+    });
+
+    host.querySelectorAll('[data-open-course-slot]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const slot = OFFICIAL_TIMETABLE_SLOTS.find((s) => s.id === el.dataset.openCourseSlot);
+        if (slot) openCourseFacultyModal(slot);
       });
     });
   }

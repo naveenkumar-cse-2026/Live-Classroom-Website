@@ -12,6 +12,13 @@ import {
   downloadDataUrl,
   downloadFromUrl,
 } from './ui.js';
+import {
+  OFFICIAL_TIMETABLE_META,
+  OFFICIAL_PERIOD_TIMINGS,
+  OFFICIAL_COURSES,
+  OFFICIAL_TIMETABLE_SLOTS,
+  validateOfficialTimetable,
+} from './official-timetable.js';
 
 function getDepartmentOptions(selectedValue = '') {
   const depts = store.state.settings.departments || [];
@@ -1053,12 +1060,88 @@ export function renderAdminStudents(container) {
               </div>
             </div>
           `}
+
+          <!-- Official CSE 1-A Faculty Teaching Schedule & Period Load -->
+          ${(() => {
+            const val = validateOfficialTimetable();
+            const facList = val.facultyValidation;
+            const selectedId = window.__selectedOfficialFacultyId && facList.some((f) => f.id === window.__selectedOfficialFacultyId)
+              ? window.__selectedOfficialFacultyId
+              : facList[0]?.id;
+            const activeFac = facList.find((f) => f.id === selectedId) || facList[0];
+            const labSlots = activeFac ? activeFac.slots.filter((s) => s.sessionType === 'LAB') : [];
+            return `
+              <section class="corp-card p-5 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+                  <div>
+                    <h2 class="font-headline text-base font-bold text-[#0F172A]">Faculty Teaching Schedule — Official CSE 1-A</h2>
+                    <p class="text-xs text-slate-500">View assigned subjects, weekly schedule, laboratory sessions, and total assigned periods</p>
+                  </div>
+                  <select id="officialFacultySelect" class="glass-input px-3 py-2 text-xs font-medium text-[#0F172A]">
+                    ${facList.map((f) => `<option value="${esc(f.id)}" ${f.id === selectedId ? 'selected' : ''}>${esc(f.name)} (${esc(f.designation)}) — ${f.totalPeriods}p</option>`).join('')}
+                  </select>
+                </div>
+
+                ${activeFac ? `
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div class="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                      <span class="text-slate-500 block">Assigned Subjects</span>
+                      <span class="font-code font-bold text-[#0F172A] mt-0.5 block">${esc(activeFac.subjects.join(', '))}</span>
+                    </div>
+                    <div class="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                      <span class="text-slate-500 block">Total Assigned Periods</span>
+                      <span class="font-code font-bold text-[#2563EB] mt-0.5 block">${activeFac.totalPeriods} / Week</span>
+                    </div>
+                    <div class="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                      <span class="text-slate-500 block">Theory / Library</span>
+                      <span class="font-code font-bold text-[#0F172A] mt-0.5 block">${activeFac.theoryPeriods} Periods</span>
+                    </div>
+                    <div class="p-3 rounded-lg bg-purple-50 border border-purple-200">
+                      <span class="text-purple-700 block">Laboratory Sessions</span>
+                      <span class="font-code font-bold text-purple-900 mt-0.5 block">${labSlots.length} Periods</span>
+                    </div>
+                  </div>
+
+                  <div class="overflow-x-auto">
+                    <table class="corp-table w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr>
+                          <th class="p-2.5">Day</th>
+                          <th class="p-2.5">Period</th>
+                          <th class="p-2.5">Timing (IST)</th>
+                          <th class="p-2.5">Subject</th>
+                          <th class="p-2.5">Type / Room</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${activeFac.slots.map((s) => `
+                          <tr class="hover:bg-slate-50">
+                            <td class="p-2.5 font-semibold text-[#0F172A]">${esc(OFFICIAL_TIMETABLE_META.dayLabels[s.day] || s.day)}</td>
+                            <td class="p-2.5 font-code">Period ${s.period}</td>
+                            <td class="p-2.5 font-code text-slate-600">${esc(s.start)} – ${esc(s.end)}</td>
+                            <td class="p-2.5 font-semibold text-[#1E3A8A]">${esc(s.display)} <span class="font-normal text-slate-500">(${esc(s.courseCode || 'Library')})</span></td>
+                            <td class="p-2.5">
+                              <span class="px-2 py-0.5 rounded font-code text-[10px] ${s.sessionType === 'LAB' ? 'bg-purple-100 text-purple-800' : 'bg-slate-100 text-slate-700'}">${esc(s.sessionType)}${s.room ? ` • ${esc(s.room)}` : ''}</span>
+                            </td>
+                          </tr>
+                        `).join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                ` : ''}
+              </section>
+            `;
+          })()}
         </main>
       </div>
     </div>
   `;
 
   bindAdminSidebarToggle(container);
+  container.querySelector('#officialFacultySelect')?.addEventListener('change', (e) => {
+    window.__selectedOfficialFacultyId = e.target.value;
+    renderAdminTeachers(container);
+  });
   container.querySelector('#settingsChangeAdminPwdBtn')?.addEventListener('click', () => openChangeAdminPasswordModal());
   container.querySelector('#openEnrollModalBtn').addEventListener('click', () => openAddEditStudentModal());
   container.querySelector('#emptyAddStudentBtn')?.addEventListener('click', () => openAddEditStudentModal());
@@ -1355,12 +1438,88 @@ export function renderAdminTeachers(container) {
   }).join('')}
             </div>
           `}
+
+          <!-- Official CSE 1-A Faculty Teaching Schedule & Period Load -->
+          ${(() => {
+            const val = validateOfficialTimetable();
+            const facList = val.facultyValidation;
+            const selectedId = window.__selectedOfficialFacultyId && facList.some((f) => f.id === window.__selectedOfficialFacultyId)
+              ? window.__selectedOfficialFacultyId
+              : facList[0]?.id;
+            const activeFac = facList.find((f) => f.id === selectedId) || facList[0];
+            const labSlots = activeFac ? activeFac.slots.filter((s) => s.sessionType === 'LAB') : [];
+            return `
+              <section class="corp-card p-5 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+                  <div>
+                    <h2 class="font-headline text-base font-bold text-[#0F172A]">Faculty Teaching Schedule — Official CSE 1-A</h2>
+                    <p class="text-xs text-slate-500">View assigned subjects, weekly schedule, laboratory sessions, and total assigned periods</p>
+                  </div>
+                  <select id="officialFacultySelect" class="glass-input px-3 py-2 text-xs font-medium text-[#0F172A]">
+                    ${facList.map((f) => `<option value="${esc(f.id)}" ${f.id === selectedId ? 'selected' : ''}>${esc(f.name)} (${esc(f.designation)}) — ${f.totalPeriods}p</option>`).join('')}
+                  </select>
+                </div>
+
+                ${activeFac ? `
+                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div class="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                      <span class="text-slate-500 block">Assigned Subjects</span>
+                      <span class="font-code font-bold text-[#0F172A] mt-0.5 block">${esc(activeFac.subjects.join(', '))}</span>
+                    </div>
+                    <div class="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                      <span class="text-slate-500 block">Total Assigned Periods</span>
+                      <span class="font-code font-bold text-[#2563EB] mt-0.5 block">${activeFac.totalPeriods} / Week</span>
+                    </div>
+                    <div class="p-3 rounded-lg bg-slate-50 border border-slate-200">
+                      <span class="text-slate-500 block">Theory / Library</span>
+                      <span class="font-code font-bold text-[#0F172A] mt-0.5 block">${activeFac.theoryPeriods} Periods</span>
+                    </div>
+                    <div class="p-3 rounded-lg bg-purple-50 border border-purple-200">
+                      <span class="text-purple-700 block">Laboratory Sessions</span>
+                      <span class="font-code font-bold text-purple-900 mt-0.5 block">${labSlots.length} Periods</span>
+                    </div>
+                  </div>
+
+                  <div class="overflow-x-auto">
+                    <table class="corp-table w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr>
+                          <th class="p-2.5">Day</th>
+                          <th class="p-2.5">Period</th>
+                          <th class="p-2.5">Timing (IST)</th>
+                          <th class="p-2.5">Subject</th>
+                          <th class="p-2.5">Type / Room</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        ${activeFac.slots.map((s) => `
+                          <tr class="hover:bg-slate-50">
+                            <td class="p-2.5 font-semibold text-[#0F172A]">${esc(OFFICIAL_TIMETABLE_META.dayLabels[s.day] || s.day)}</td>
+                            <td class="p-2.5 font-code">Period ${s.period}</td>
+                            <td class="p-2.5 font-code text-slate-600">${esc(s.start)} – ${esc(s.end)}</td>
+                            <td class="p-2.5 font-semibold text-[#1E3A8A]">${esc(s.display)} <span class="font-normal text-slate-500">(${esc(s.courseCode || 'Library')})</span></td>
+                            <td class="p-2.5">
+                              <span class="px-2 py-0.5 rounded font-code text-[10px] ${s.sessionType === 'LAB' ? 'bg-purple-100 text-purple-800' : 'bg-slate-100 text-slate-700'}">${esc(s.sessionType)}${s.room ? ` • ${esc(s.room)}` : ''}</span>
+                            </td>
+                          </tr>
+                        `).join('')}
+                      </tbody>
+                    </table>
+                  </div>
+                ` : ''}
+              </section>
+            `;
+          })()}
         </main>
       </div>
     </div>
   `;
 
   bindAdminSidebarToggle(container);
+  container.querySelector('#officialFacultySelect')?.addEventListener('change', (e) => {
+    window.__selectedOfficialFacultyId = e.target.value;
+    renderAdminTeachers(container);
+  });
   container.querySelector('#settingsChangeAdminPwdBtn')?.addEventListener('click', () => openChangeAdminPasswordModal());
   container.querySelector('#teaSearchInp').addEventListener('input', (e) => {
     teacherSearch = e.target.value;
@@ -2112,6 +2271,127 @@ export function renderAdminTimetable(container) {
 
         <main class="p-4 sm:p-8 space-y-8 flex-1 animate-enter">
           <input id="ttImageFileInput" type="file" accept="image/*" class="hidden" />
+
+          <!-- Official CSE First Year (1-A) Timetable & Consistency Monitor -->
+          ${(() => {
+            const val = validateOfficialTimetable();
+            const days = OFFICIAL_TIMETABLE_META.workingDays;
+            return `
+              <section class="admin-card p-6 space-y-5">
+                <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+                  <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <h2 class="font-headline text-lg font-bold text-[#0F172A]">Official CSE First Year — Section 1-A Timetable</h2>
+                      <span class="px-2.5 py-0.5 rounded-full font-code text-[11px] font-semibold ${val.valid ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">
+                        ${val.valid ? `Verified: ${val.totalPeriods} / ${val.expectedTotalPeriods} Periods` : `Mismatch: ${val.totalPeriods} / ${val.expectedTotalPeriods}`}
+                      </span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">${esc(OFFICIAL_TIMETABLE_META.department)} • ${esc(OFFICIAL_TIMETABLE_META.academicYear)} (${esc(OFFICIAL_TIMETABLE_META.semester)}) • Effective ${esc(OFFICIAL_TIMETABLE_META.effectiveDate)} • IST</p>
+                  </div>
+                </div>
+
+                <div class="overflow-x-auto rounded-xl border border-slate-200">
+                  <table class="w-full min-w-[800px] text-left border-collapse text-xs">
+                    <thead>
+                      <tr class="bg-slate-50 border-b border-slate-200 font-code text-[11px] text-slate-600 uppercase">
+                        <th class="p-3 w-40">Period &amp; Timing</th>
+                        ${days.map((d) => `<th class="p-3 text-center">${esc(OFFICIAL_TIMETABLE_META.dayLabels[d])}</th>`).join('')}
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200">
+                      ${OFFICIAL_PERIOD_TIMINGS.map((row) => {
+                        if (row.kind === 'BREAK') {
+                          return `
+                            <tr class="bg-amber-50/80">
+                              <td class="p-2.5 font-code text-[11px] font-semibold text-amber-900">${esc(row.start)} – ${esc(row.end)}</td>
+                              <td colspan="5" class="p-2.5 text-center font-headline text-xs font-bold text-amber-900">${esc(row.banner)}</td>
+                            </tr>
+                          `;
+                        }
+                        return `
+                          <tr class="hover:bg-slate-50/60">
+                            <td class="p-2.5 bg-slate-50/70 font-code">
+                              <div class="font-semibold text-[#0F172A]">Period ${row.period}</div>
+                              <div class="text-[11px] text-slate-500">${esc(row.start)} – ${esc(row.end)}</div>
+                            </td>
+                            ${days.map((d) => {
+                              const cell = OFFICIAL_TIMETABLE_SLOTS.find((s) => s.day === d && s.period === row.period);
+                              const isLab = cell?.sessionType === 'LAB';
+                              return `
+                                <td class="p-2 align-top">
+                                  ${cell ? `
+                                    <div class="p-2 rounded-lg border ${isLab ? 'bg-purple-50/70 border-purple-200' : 'bg-white border-slate-200'}">
+                                      <div class="font-headline font-bold text-[#0F172A]">${esc(cell.display)}</div>
+                                      <div class="text-[10px] font-code text-[#2563EB] mt-0.5">${esc(cell.courseCode || 'Library')}</div>
+                                      <div class="text-[10px] text-slate-500 truncate">${esc(cell.facultyText)}</div>
+                                    </div>
+                                  ` : '—'}
+                                </td>
+                              `;
+                            }).join('')}
+                          </tr>
+                        `;
+                      }).join('')}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div class="rounded-xl border border-slate-200 overflow-hidden">
+                    <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-headline text-xs font-bold text-[#0F172A]">Course Credits &amp; Weekly Period Validation</div>
+                    <div class="overflow-x-auto">
+                      <table class="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr class="border-b border-slate-200 bg-slate-50/60 font-code text-[10px] text-slate-500 uppercase">
+                            <th class="p-2.5">Course</th>
+                            <th class="p-2.5 text-center">Credits</th>
+                            <th class="p-2.5 text-center">Expected</th>
+                            <th class="p-2.5 text-center">Actual</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                          ${val.courseValidation.map((c) => `
+                            <tr>
+                              <td class="p-2.5"><span class="font-semibold text-[#0F172A]">${esc(c.shortName)}</span> <span class="font-code text-[10px] text-slate-500">${esc(c.courseCode || '')}</span></td>
+                              <td class="p-2.5 text-center font-code">${c.credits !== null ? c.credits : '—'}</td>
+                              <td class="p-2.5 text-center font-code">${c.expectedPeriods}</td>
+                              <td class="p-2.5 text-center font-code font-bold ${c.matches ? 'text-emerald-700' : 'text-rose-700'}">${c.actualPeriods}</td>
+                            </tr>
+                          `).join('')}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div class="rounded-xl border border-slate-200 overflow-hidden">
+                    <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-headline text-xs font-bold text-[#0F172A]">Faculty-Wise Weekly Teaching Load</div>
+                    <div class="overflow-x-auto">
+                      <table class="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr class="border-b border-slate-200 bg-slate-50/60 font-code text-[10px] text-slate-500 uppercase">
+                            <th class="p-2.5">Faculty</th>
+                            <th class="p-2.5">Subjects</th>
+                            <th class="p-2.5 text-center">Lab</th>
+                            <th class="p-2.5 text-center">Total</th>
+                          </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                          ${val.facultyValidation.map((f) => `
+                            <tr>
+                              <td class="p-2.5"><div class="font-semibold text-[#0F172A]">${esc(f.name)}</div><div class="text-[10px] font-code text-slate-500">${esc(f.designation)}</div></td>
+                              <td class="p-2.5 font-code text-[11px] text-[#2563EB]">${esc(f.subjects.join(', '))}</td>
+                              <td class="p-2.5 text-center font-code">${f.labPeriods}</td>
+                              <td class="p-2.5 text-center font-code font-bold text-[#0F172A]">${f.totalPeriods}</td>
+                            </tr>
+                          `).join('')}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            `;
+          })()}
 
           <!-- Section 1: Uploaded College Timetable Image (Exact Original Preservation) -->
           <section class="p-6 rounded-xl bg-white/80 border border-glass-border shadow-[0_4px_30px_rgba(0,0,0,0.45)] space-y-4">

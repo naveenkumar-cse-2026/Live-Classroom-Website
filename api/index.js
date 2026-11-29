@@ -1004,6 +1004,43 @@ module.exports = async function handler(req, res) {
       });
     }
 
+    // 2b. Official CSE 1-A Timetable (Read-Only Single Source of Truth)
+    if (reqPath === '/api/official-timetable') {
+      if (method !== 'GET') {
+        return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+      }
+      try {
+        const mod = await import('../public/js/official-timetable.js');
+        let source = 'canonical-official';
+        let dbRows = null;
+        const sb = getSupabase();
+        if (sb) {
+          try {
+            const { data: ttRows, error: ttErr } = await sb
+              .from('class_timetable')
+              .select('id, weekday, period_number, subject_short, subject_display, subject_code, start_time, end_time, faculty_id, faculty_team_id, session_type, room')
+              .order('period_number', { ascending: true });
+            if (!ttErr && Array.isArray(ttRows) && ttRows.length === 35) {
+              source = 'supabase-postgresql';
+              dbRows = ttRows;
+            }
+          } catch {}
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          source,
+          meta: mod.OFFICIAL_TIMETABLE_META,
+          timings: mod.OFFICIAL_PERIOD_TIMINGS,
+          courses: mod.OFFICIAL_COURSES,
+          slots: mod.OFFICIAL_TIMETABLE_SLOTS,
+          dbRowsCount: dbRows ? dbRows.length : 0,
+          validation: mod.validateOfficialTimetable(),
+        });
+      } catch (e) {
+        return sendJson(res, 500, { ok: false, error: e?.message || 'Failed to load official timetable' });
+      }
+    }
+
     // 3. Auth: Me
     if (reqPath === '/api/auth/me') {
       if (method !== 'GET') {
