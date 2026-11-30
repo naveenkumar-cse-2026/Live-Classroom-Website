@@ -20,8 +20,6 @@ const {
   normalizeIndianPhone,
   getSmsGatewayConfig,
   sendRealSms,
-  getDefaultSmsTemplates,
-  runSmsScheduler,
 } = require('./sms-service');
 const {
   TOOL_CATALOG,
@@ -33,6 +31,8 @@ const {
 } = require('./ai-service');
 const {
   getVapidConfig,
+  getDefaultNotificationTemplates,
+  studentMatchesTargetClass,
   sendWebPushNotification,
   broadcastPushToDbSubscribers,
 } = require('./push-service');
@@ -1399,6 +1399,9 @@ module.exports = async function handler(req, res) {
       body.aiChatThreads = Array.isArray(db.aiChatThreads) ? db.aiChatThreads : [];
       body.inAppNotifications = Array.isArray(db.inAppNotifications) ? db.inAppNotifications : [];
       body.notificationReads = db.notificationReads && typeof db.notificationReads === 'object' ? db.notificationReads : {};
+      body.notificationLogs = Array.isArray(db.notificationLogs) ? db.notificationLogs : [];
+      body.notificationTemplates = db.notificationTemplates && typeof db.notificationTemplates === 'object' ? db.notificationTemplates : {};
+      body.sentDeadlineReminders = Array.isArray(db.sentDeadlineReminders) ? db.sentDeadlineReminders : [];
       body.smsLogs = Array.isArray(db.smsLogs) ? db.smsLogs : [];
       body.personalReminders = Array.isArray(db.personalReminders) ? db.personalReminders : [];
       body.aiUsageLogs = Array.isArray(db.aiUsageLogs) ? db.aiUsageLogs : [];
@@ -1638,108 +1641,37 @@ module.exports = async function handler(req, res) {
       return sendJson(res, 200, { ok: true, phone: stu.phone, phoneVerified: true });
     }
 
-    if (reqPath === '/api/sms/preferences' && method === 'POST') {
-      if (!session || session.role !== 'student') {
-        return sendJson(res, 403, { ok: false, error: 'Student authentication required' });
+    if (reqPath === '/api/notifications/logs' && method === 'GET') {
+      if (!session || (session.role !== 'admin' && session.role !== 'teacher')) {
+        return sendJson(res, 403, { ok: false, error: 'Administrator or Teacher access required.' });
       }
-      const stu = (db.students || []).find((s) => s && s.id === session.userId);
-      if (!stu) return sendJson(res, 404, { ok: false, error: 'Student record not found' });
-
-      if (body.phone !== undefined) {
-        const norm = normalizeIndianPhone(body.phone);
-        if (!norm.valid) {
-          return sendJson(res, 400, { ok: false, error: 'Invalid mobile phone number format.' });
-        }
-        if (norm.e164 !== stu.phone) {
-          stu.phone = norm.e164;
-          stu.phoneVerified = false;
-        }
-      }
-
-      stu.smsSettings = {
-        enabled: Boolean(body.enabled),
-        examEnabled: body.examEnabled !== false,
-        examOffsets: Array.isArray(body.examOffsets) ? body.examOffsets.map(Number).filter((n) => n > 0) : [1440],
-        assignmentEnabled: body.assignmentEnabled !== false,
-        assignmentOffsets: Array.isArray(body.assignmentOffsets) ? body.assignmentOffsets.map(Number).filter((n) => n > 0) : [1440],
-        classEnabled: Boolean(body.classEnabled),
-        classMinutesBefore: Math.max(5, Math.min(180, Number(body.classMinutesBefore) || 15)),
-      };
-      db.revision = (db.revision || 1) + 1;
-      db.updatedAt = new Date().toISOString();
-      await saveDb(db);
-      return sendJson(res, 200, { ok: true, phone: stu.phone, phoneVerified: Boolean(stu.phoneVerified), smsSettings: stu.smsSettings });
-    }
-
-    if (reqPath === '/api/sms/reminders' && method === 'POST') {
-      if (!session || session.role !== 'student') {
-        return sendJson(res, 403, { ok: false, error: 'Student authentication required' });
-      }
-      const msg = String(body.message || '').trim();
-      const dateStr = String(body.date || '').trim();
-      const timeStr = String(body.time || '').trim();
-      if (!msg || !dateStr || !timeStr) {
-        return sendJson(res, 400, { ok: false, error: 'Date, time, and reminder message are required.' });
-      }
-      const schedIso = `${dateStr}T${timeStr.length === 5 ? timeStr : '09:00'}:00+05:30`;
-      const schedTs = Date.parse(schedIso);
-      if (Number.isNaN(schedTs)) {
-        return sendJson(res, 400, { ok: false, error: 'Invalid date or time format.' });
-      }
-      const item = {
-        id: 'rem-' + Date.now(),
-        studentId: session.userId,
-        message: msg.slice(0, 240),
-        date: dateStr,
-        time: timeStr,
-        scheduledAt: new Date(schedTs).toISOString(),
-        status: 'pending',
-        createdAt: new Date().toISOString(),
-      };
-      db.personalReminders = [item, ...(db.personalReminders || [])];
-      db.revision = (db.revision || 1) + 1;
-      db.updatedAt = new Date().toISOString();
-      await saveDb(db);
-      return sendJson(res, 200, { ok: true, reminder: item });
-    }
-
-    if (reqPath === '/api/sms/reminders' && method === 'DELETE') {
-      if (!session || session.role !== 'student') {
-        return sendJson(res, 403, { ok: false, error: 'Student authentication required' });
-      }
-      const remId = String(new URL(req.url || '', 'http://localhost').searchParams.get('id') || body.id || '').trim();
-      db.personalReminders = (db.personalReminders || []).filter((r) => !(r.id === remId && r.studentId === session.userId));
-      db.revision = (db.revision || 1) + 1;
-      db.updatedAt = new Date().toISOString();
-      await saveDb(db);
-      return sendJson(res, 200, { ok: true });
-    }
-
-    if (reqPath === '/api/sms/history' && method === 'GET') {
-      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
-      const cfg = getSmsGatewayConfig();
-      if (session.role === 'admin') {
-        return sendJson(res, 200, {
-          ok: true,
-          gatewayConfigured: cfg.configured,
-          provider: cfg.provider,
-          logs: db.smsLogs || [],
-          exams: db.exams || [],
-          templates: { ...getDefaultSmsTemplates(), ...(db.smsTemplates || {}) },
-        });
-      }
-      const myLogs = (db.smsLogs || []).filter((l) => l.studentId === session.userId);
-      const myReminders = (db.personalReminders || []).filter((r) => r.studentId === session.userId);
+      const vapid = getVapidConfig();
+      const subs = Array.isArray(db.pushSubscriptions) ? db.pushSubscriptions : [];
       return sendJson(res, 200, {
         ok: true,
-        gatewayConfigured: cfg.configured,
-        provider: cfg.provider,
-        logs: myLogs,
-        personalReminders: myReminders,
+        pushEnabled: vapid.configured,
+        subscribedDevicesCount: subs.length,
+        templates: { ...getDefaultNotificationTemplates(), ...(db.notificationTemplates || {}) },
+        logs: (db.notificationLogs || []).slice(0, 100),
       });
     }
 
-    if ((reqPath === '/api/sms/run-now' && method === 'POST') || (reqPath === '/api/sms/cron' && method === 'GET')) {
+    if (reqPath === '/api/notifications/templates' && method === 'POST') {
+      if (!session || session.role !== 'admin') {
+        return sendJson(res, 403, { ok: false, error: 'Administrator authentication required' });
+      }
+      db.notificationTemplates = {
+        ...getDefaultNotificationTemplates(),
+        ...(db.notificationTemplates || {}),
+        ...(body.templates || {}),
+      };
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true, templates: db.notificationTemplates });
+    }
+
+    if ((reqPath === '/api/notifications/run-now' && method === 'POST') || (reqPath === '/api/notifications/cron' && method === 'GET')) {
       const cronSecret = process.env.CRON_SECRET || '';
       const isVercelCron = req.headers['x-vercel-cron'] === '1';
       const hasCronAuth = cronSecret && token === cronSecret;
@@ -1747,12 +1679,6 @@ module.exports = async function handler(req, res) {
       if (!isVercelCron && !hasCronAuth && !isAdmin) {
         return sendJson(res, 403, { ok: false, error: 'Authorized cron or administrator access required.' });
       }
-      let officialSlots = [];
-      try {
-        const mod = await import('../public/js/official-timetable.js');
-        officialSlots = mod.OFFICIAL_TIMETABLE_SLOTS || [];
-      } catch {}
-      const summary = await runSmsScheduler(db, officialSlots);
 
       // Scheduled Deadline Push & In-App Reminders (3 days, 1 day, 1 hour before in IST)
       db.sentDeadlineReminders = Array.isArray(db.sentDeadlineReminders) ? db.sentDeadlineReminders : [];
@@ -1761,6 +1687,7 @@ module.exports = async function handler(req, res) {
       const nowMs = Date.now();
       let deadlineRemindersSent = 0;
       let pushSentTotal = 0;
+      let pushFailedTotal = 0;
       let pushExpiredTotal = 0;
 
       const parseDueMs = (item, type) => {
@@ -1834,9 +1761,12 @@ module.exports = async function handler(req, res) {
               body: bodyText,
               url: `/${linkHash}`,
               targetRole: 'student',
-              tag: `deadline-${type}-${item.id}-${win.key}`,
+              targetClass: item.targetClass || 'ALL',
+              category: type,
+              eventKey: dedupeKey,
             });
             pushSentTotal += pRes.sent || 0;
+            pushFailedTotal += pRes.failed || 0;
             pushExpiredTotal += pRes.expiredRemoved || 0;
           } catch {}
         }
@@ -1845,26 +1775,18 @@ module.exports = async function handler(req, res) {
       if (db.sentDeadlineReminders.length > 500) db.sentDeadlineReminders = db.sentDeadlineReminders.slice(-500);
       if (db.inAppNotifications.length > 200) db.inAppNotifications = db.inAppNotifications.slice(0, 200);
 
-      let pushSummary = { sent: pushSentTotal, failed: 0, expiredRemoved: pushExpiredTotal, deadlineRemindersSent };
-      if (summary.processed > 0) {
-        try {
-          const smsPush = await broadcastPushToDbSubscribers(db, {
-            title: 'Live AI Classroom Reminder',
-            body: `${summary.processed} scheduled class/exam/assignment reminder(s) processed.`,
-            url: '/#student/assignments',
-            targetRole: 'student',
-            tag: 'cron-reminder',
-          });
-          pushSummary.sent += smsPush.sent || 0;
-          pushSummary.expiredRemoved += smsPush.expiredRemoved || 0;
-        } catch {}
-      }
-      if (summary.processed > 0 || deadlineRemindersSent > 0 || pushExpiredTotal > 0) {
+      if (deadlineRemindersSent > 0 || pushExpiredTotal > 0 || pushSentTotal > 0 || pushFailedTotal > 0) {
         db.revision = (db.revision || 1) + 1;
         db.updatedAt = new Date().toISOString();
         await saveDb(db);
       }
-      return sendJson(res, 200, { ok: true, ...summary, deadlineRemindersSent, push: pushSummary, gateway: getSmsGatewayConfig().provider, configured: getSmsGatewayConfig().configured });
+      return sendJson(res, 200, {
+        ok: true,
+        processed: deadlineRemindersSent,
+        sent: pushSentTotal,
+        failed: pushFailedTotal,
+        expiredRemoved: pushExpiredTotal,
+      });
     }
 
     // 14b. AI Hub Endpoints (25 Free-First Gemini Capabilities)
@@ -2003,7 +1925,16 @@ module.exports = async function handler(req, res) {
 
     if (reqPath === '/api/notifications' && method === 'GET') {
       if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
-      const stored = (db.inAppNotifications || []).filter((n) => n.userId === session.userId || n.userId === 'ALL');
+      const stu = session.role === 'student' ? (db.students || []).find((s) => s && s.id === session.userId) : null;
+      const stored = (db.inAppNotifications || []).filter((n) => {
+        if (!n) return false;
+        if (n.userId === session.userId) return true;
+        if (n.userId !== 'ALL') return false;
+        if (session.role === 'student' && n.targetClass && String(n.targetClass).toUpperCase() !== 'ALL') {
+          return studentMatchesTargetClass(stu, n.targetClass);
+        }
+        return true;
+      });
       const nowMs = Date.now();
       const dynamicAlerts = [];
       (db.exams || []).forEach((ex) => {
@@ -2085,7 +2016,9 @@ module.exports = async function handler(req, res) {
             body: msgBody,
             url: url.startsWith('/') ? url : `/${url}`,
             targetRole: 'student',
-            tag: `pub-${type}`,
+            targetClass,
+            category: type,
+            eventKey: notif.id,
           });
         } catch {}
       }

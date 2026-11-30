@@ -1194,6 +1194,13 @@ class RealTimeStore {
     await this.mutate((s) => {
       s.materials.unshift(mat);
     }, `Uploaded study material: ${mat.title}`);
+    this._publishNotification({
+      title: 'New Study Material Available!',
+      body: `Subject: ${mat.course} • Material: ${mat.title}. Open Study Materials to view.`,
+      type: 'material',
+      url: '#student/vault',
+      targetClass: payload.targetClass || 'ALL',
+    });
     return mat;
   }
 
@@ -1233,6 +1240,13 @@ class RealTimeStore {
     await this.mutate((s) => {
       s.notices.unshift(notice);
     }, `Published notice: ${notice.title}`);
+    this._publishNotification({
+      title: notice.title || 'Important College Notice',
+      body: notice.body || 'A new college notice has been published. Please check the Notices section.',
+      type: 'notice',
+      url: '#student/assignments?tab=notices',
+      targetClass: payload.targetClass || 'ALL',
+    });
     return notice;
   }
 
@@ -1351,6 +1365,25 @@ class RealTimeStore {
       targetClass: exam.targetClass,
     });
     return exam;
+  }
+
+  async updateExam(id, patch) {
+    let updated = null;
+    await this.mutate((s) => {
+      const ex = (s.exams || []).find((x) => x.id === id);
+      if (!ex) return;
+      Object.assign(ex, patch, { updatedAt: new Date().toISOString() });
+      updated = ex;
+    }, `Updated exam schedule`);
+    if (updated) {
+      this._publishNotification({
+        title: `Exam Schedule Updated: ${updated.title}`,
+        body: `${updated.courseCode ? updated.courseCode + ' • ' : ''}${updated.date} at ${updated.time}${updated.venue ? ' • ' + updated.venue : ''}`,
+        type: 'exam',
+        url: '#student/home',
+        targetClass: updated.targetClass || 'ALL',
+      });
+    }
   }
 
   async deleteExam(id) {

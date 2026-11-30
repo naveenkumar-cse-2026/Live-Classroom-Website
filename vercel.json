@@ -8,7 +8,7 @@
   ],
   "crons": [
     {
-      "path": "/api/sms/cron",
+      "path": "/api/notifications/cron",
       "schedule": "0 0 * * *"
     }
   ],

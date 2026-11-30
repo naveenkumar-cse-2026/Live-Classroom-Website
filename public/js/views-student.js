@@ -1296,10 +1296,10 @@ export function renderStudentProfile(container) {
               <span id="smsGatewayBadge" class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 font-code text-[10px]">Checking...</span>
             </div>
 
-            <!-- Phone Verification -->
+            <!-- Phone Verification (Mobile OTP Preserved) -->
             <div class="p-3.5 rounded-xl bg-indigo-50/50 border border-indigo-100 space-y-2.5">
               <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-semibold text-[#1E1B4B]">Registered Mobile Number</span>
+                <span class="text-xs font-semibold text-[#1E1B4B]">Registered Mobile Number (OTP Verification)</span>
                 <span id="phoneVerifiedBadge" class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${student.phoneVerified ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}">
                   ${student.phoneVerified ? 'Verified' : 'Unverified'}
                 </span>
@@ -1311,87 +1311,6 @@ export function renderStudentProfile(container) {
               <div id="otpVerifyRow" class="hidden flex flex-wrap gap-2 pt-1">
                 <input id="smsOtpInp" type="text" maxlength="6" placeholder="Enter 6-digit OTP" class="glass-input flex-1 min-w-[120px] px-3 py-2 text-xs font-code" />
                 <button id="verifyPhoneOtpBtn" type="button" class="btn-3d px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-label font-semibold">Verify OTP</button>
-              </div>
-            </div>
-
-            <!-- Preferences Form -->
-            <form id="smsPrefsForm" class="space-y-3 text-xs">
-              <label class="flex items-center justify-between p-3 rounded-xl bg-white border border-indigo-100 cursor-pointer">
-                <span class="font-semibold text-[#1E1B4B]">Enable Automated SMS Reminders</span>
-                <input id="smsMasterEnabled" type="checkbox" ${student.smsSettings?.enabled ? 'checked' : ''} class="rounded text-[#4F46E5] focus:ring-[#4F46E5]" />
-              </label>
-
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <label class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 cursor-pointer">
-                  <span>Exam Alerts</span>
-                  <input id="smsExamEnabled" type="checkbox" ${student.smsSettings?.examEnabled !== false ? 'checked' : ''} class="rounded text-[#4F46E5]" />
-                </label>
-                <label class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 cursor-pointer">
-                  <span>Assignments</span>
-                  <input id="smsAsgEnabled" type="checkbox" ${student.smsSettings?.assignmentEnabled !== false ? 'checked' : ''} class="rounded text-[#4F46E5]" />
-                </label>
-                <label class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 cursor-pointer">
-                  <span>Class Schedule</span>
-                  <input id="smsClassEnabled" type="checkbox" ${student.smsSettings?.classEnabled ? 'checked' : ''} class="rounded text-[#4F46E5]" />
-                </label>
-              </div>
-
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div>
-                  <label class="block text-[11px] text-slate-500 mb-1">Exam Timing</label>
-                  <select id="smsExamTiming" class="glass-input w-full px-2.5 py-2 text-xs">
-                    <option value="1440" ${(!student.smsSettings?.examOffsets || student.smsSettings.examOffsets.includes(1440)) ? 'selected' : ''}>1 Day Before</option>
-                    <option value="180" ${student.smsSettings?.examOffsets?.includes(180) ? 'selected' : ''}>3 Hours Before</option>
-                    <option value="60" ${student.smsSettings?.examOffsets?.includes(60) ? 'selected' : ''}>1 Hour Before</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="block text-[11px] text-slate-500 mb-1">Assignment Timing</label>
-                  <select id="smsAsgTiming" class="glass-input w-full px-2.5 py-2 text-xs">
-                    <option value="1440" ${(!student.smsSettings?.assignmentOffsets || student.smsSettings.assignmentOffsets.includes(1440)) ? 'selected' : ''}>1 Day Before</option>
-                    <option value="360" ${student.smsSettings?.assignmentOffsets?.includes(360) ? 'selected' : ''}>6 Hours Before</option>
-                    <option value="60" ${student.smsSettings?.assignmentOffsets?.includes(60) ? 'selected' : ''}>1 Hour Before</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="block text-[11px] text-slate-500 mb-1">Class Alert</label>
-                  <select id="smsClassTiming" class="glass-input w-full px-2.5 py-2 text-xs">
-                    <option value="15" ${(Number(student.smsSettings?.classMinutesBefore || 15) === 15) ? 'selected' : ''}>15 Mins Before</option>
-                    <option value="30" ${(Number(student.smsSettings?.classMinutesBefore) === 30) ? 'selected' : ''}>30 Mins Before</option>
-                    <option value="60" ${(Number(student.smsSettings?.classMinutesBefore) === 60) ? 'selected' : ''}>1 Hour Before</option>
-                  </select>
-                </div>
-              </div>
-
-              <button type="submit" class="btn-3d w-full py-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white font-label font-semibold text-xs shadow-sm">
-                Save SMS Preferences
-              </button>
-            </form>
-
-            <!-- Personal Reminder System -->
-            <div class="pt-3 border-t border-indigo-100 space-y-3">
-              <h4 class="font-headline text-sm font-bold text-[#1E1B4B]">Personal SMS Reminder</h4>
-              <form id="personalReminderForm" class="space-y-2.5 text-xs">
-                <div class="grid grid-cols-2 gap-2">
-                  <input id="remDateInp" type="date" required class="glass-input px-3 py-2 text-xs font-code" />
-                  <input id="remTimeInp" type="time" required class="glass-input px-3 py-2 text-xs font-code" />
-                </div>
-                <div class="flex gap-2">
-                  <input id="remMsgInp" type="text" required maxlength="240" placeholder="Reminder message (e.g. Bring lab record)" class="glass-input flex-1 px-3 py-2 text-xs" />
-                  <button type="submit" class="btn-3d px-4 py-2 rounded-lg bg-[#0F172A] text-white text-xs font-label font-semibold shrink-0">Schedule</button>
-                </div>
-              </form>
-              <div id="personalRemindersList" class="space-y-2 text-xs"></div>
-            </div>
-
-            <!-- SMS Delivery History -->
-            <div class="pt-3 border-t border-indigo-100 space-y-2.5">
-              <div class="flex items-center justify-between">
-                <h4 class="font-headline text-sm font-bold text-[#1E1B4B]">SMS Delivery History</h4>
-                <button id="refreshSmsHistoryBtn" type="button" class="text-[11px] font-code text-[#4F46E5] hover:underline">Refresh</button>
-              </div>
-              <div id="smsHistoryList" class="space-y-2 text-xs">
-                <p class="text-slate-400">Loading SMS delivery logs...</p>
               </div>
             </div>
           </section>
@@ -1530,62 +1449,6 @@ export function renderStudentProfile(container) {
     await disableWebPushNotifications(stuToken);
     await refreshPushStatusUi();
   });
-  async function loadSmsHistoryAndStatus() {
-    const badge = container.querySelector('#smsGatewayBadge');
-    const histEl = container.querySelector('#smsHistoryList');
-    const remEl = container.querySelector('#personalRemindersList');
-    if (!stuToken || !histEl) return;
-    try {
-      const res = await fetch(`/api/sms/history?_t=${Date.now()}`, {
-        headers: { 'X-Auth-Token': stuToken },
-        cache: 'no-store',
-      });
-      const data = await res.json();
-      if (badge) {
-        badge.textContent = data.gatewayConfigured ? `Gateway: ${data.provider.toUpperCase()}` : 'Gateway Not Configured';
-        badge.className = `px-2.5 py-0.5 rounded-full font-code text-[10px] font-semibold ${data.gatewayConfigured ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`;
-      }
-      const rems = data.personalReminders || [];
-      if (remEl) {
-        remEl.innerHTML = rems.length === 0 ? '<p class="text-slate-400 text-[11px]">No personal reminders scheduled.</p>' : rems.map((r) => `
-          <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-            <div class="min-w-0">
-              <div class="font-medium text-[#1E1B4B] truncate">${esc(r.message)}</div>
-              <div class="font-code text-[10px] text-slate-500">${esc(r.date)} ${esc(r.time)} • Status: ${esc(r.status)}</div>
-            </div>
-            <button type="button" data-del-rem="${esc(r.id)}" class="p-1 text-slate-400 hover:text-rose-600"><span class="material-symbols-outlined text-[16px]">delete</span></button>
-          </div>
-        `).join('');
-        remEl.querySelectorAll('[data-del-rem]').forEach((b) => {
-          b.addEventListener('click', async () => {
-            await fetch(`/api/sms/reminders?id=${encodeURIComponent(b.dataset.delRem)}`, {
-              method: 'DELETE',
-              headers: { 'X-Auth-Token': stuToken },
-            });
-            showToast('Reminder deleted.', 'warning');
-            loadSmsHistoryAndStatus();
-          });
-        });
-      }
-      const logs = data.logs || [];
-      histEl.innerHTML = logs.length === 0 ? '<p class="text-slate-400 text-[11px]">No SMS messages sent yet.</p>' : logs.slice(0, 10).map((l) => `
-        <div class="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
-          <div class="flex items-center justify-between gap-2">
-            <span class="font-code text-[10px] uppercase text-[#4F46E5] font-semibold">${esc(l.category)} • ${esc(l.phone)}</span>
-            <span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${l.status === 'sent' || l.status === 'delivered' ? 'bg-emerald-100 text-emerald-700' : l.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700'}">${esc(l.status)}</span>
-          </div>
-          <p class="text-[11px] text-slate-700">${esc(l.message)}</p>
-          ${l.error ? `<p class="text-[10px] font-code text-rose-600">${esc(l.error)}</p>` : ''}
-        </div>
-      `).join('');
-    } catch {
-      if (histEl) histEl.innerHTML = '<p class="text-rose-600 text-[11px]">Unable to load SMS history.</p>';
-    }
-  }
-  loadSmsHistoryAndStatus();
-
-  container.querySelector('#refreshSmsHistoryBtn')?.addEventListener('click', loadSmsHistoryAndStatus);
-
   container.querySelector('#sendPhoneOtpBtn')?.addEventListener('click', async () => {
     const phone = container.querySelector('#smsPhoneInp')?.value.trim();
     if (!phone) { showToast('Enter a valid mobile number.', 'warning'); return; }
@@ -1597,12 +1460,10 @@ export function renderStudentProfile(container) {
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) {
       showToast(data.error || 'Failed to send OTP SMS.', 'error');
-      loadSmsHistoryAndStatus();
       return;
     }
     container.querySelector('#otpVerifyRow')?.classList.remove('hidden');
     showToast('Verification OTP sent to your mobile!', 'success');
-    loadSmsHistoryAndStatus();
   });
 
   container.querySelector('#verifyPhoneOtpBtn')?.addEventListener('click', async () => {
@@ -1617,45 +1478,5 @@ export function renderStudentProfile(container) {
     if (!res.ok || !data.ok) { showToast(data.error || 'Invalid OTP.', 'error'); return; }
     showToast('Mobile number verified!', 'success');
     await store._refreshFromServer({ silent: false });
-  });
-
-  container.querySelector('#smsPrefsForm')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const payload = {
-      phone: container.querySelector('#smsPhoneInp')?.value.trim(),
-      enabled: container.querySelector('#smsMasterEnabled')?.checked,
-      examEnabled: container.querySelector('#smsExamEnabled')?.checked,
-      examOffsets: [Number(container.querySelector('#smsExamTiming')?.value || 1440)],
-      assignmentEnabled: container.querySelector('#smsAsgEnabled')?.checked,
-      assignmentOffsets: [Number(container.querySelector('#smsAsgTiming')?.value || 1440)],
-      classEnabled: container.querySelector('#smsClassEnabled')?.checked,
-      classMinutesBefore: Number(container.querySelector('#smsClassTiming')?.value || 15),
-    };
-    const res = await fetch('/api/sms/preferences', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Auth-Token': stuToken },
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) { showToast(data.error || 'Failed to save preferences.', 'error'); return; }
-    showToast('SMS reminder preferences saved!', 'success');
-    await store._refreshFromServer({ silent: true });
-  });
-
-  container.querySelector('#personalReminderForm')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const date = container.querySelector('#remDateInp').value;
-    const time = container.querySelector('#remTimeInp').value;
-    const message = container.querySelector('#remMsgInp').value.trim();
-    const res = await fetch('/api/sms/reminders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Auth-Token': stuToken },
-      body: JSON.stringify({ date, time, message }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) { showToast(data.error || 'Failed to schedule reminder.', 'error'); return; }
-    e.target.reset();
-    showToast('Personal SMS reminder scheduled!', 'success');
-    loadSmsHistoryAndStatus();
   });
 }

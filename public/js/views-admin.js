@@ -2008,24 +2008,24 @@ export function renderAdminResources(container) {
             `}
           </section>
 
-          <!-- Exam Schedules & AI SMS Reminder Center -->
+          <!-- Exam Schedules & Smart Notification Center (Web Push + In-App) -->
           <section class="lg:col-span-3 admin-card p-6 space-y-6">
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
               <div>
                 <div class="flex items-center gap-2 flex-wrap">
-                  <h2 class="font-headline text-lg font-bold text-[#0F172A]">Exam Schedules &amp; AI SMS Reminder Center</h2>
-                  <span id="adminSmsGatewayBadge" class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 font-code text-[11px]">Checking Gateway...</span>
+                  <h2 class="font-headline text-lg font-bold text-[#0F172A]">Exam Schedules &amp; Smart Notification Center</h2>
+                  <span id="adminNotifGatewayBadge" class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 font-code text-[11px]">Checking Web Push...</span>
                 </div>
-                <p class="text-xs text-slate-500 mt-0.5">Schedule exams, manage SMS templates, run automated checks, and monitor delivery status</p>
+                <p class="text-xs text-slate-500 mt-0.5">Schedule exams, manage Web Push templates, run automated deadline checks, and monitor delivery status</p>
               </div>
-              <button id="runSmsSchedulerBtn" type="button" class="btn-3d px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-label font-semibold flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-[16px]">send</span>
-                <span>Run SMS Scheduler Now</span>
+              <button id="runNotifSchedulerBtn" type="button" class="btn-3d px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-label font-semibold flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[16px]">notifications_active</span>
+                <span>Run Notification Scheduler Now</span>
               </button>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <!-- Exam Schedules -->
+              <!-- Exam Schedules (Preserved Layout + Edit) -->
               <div class="space-y-3">
                 <h3 class="font-headline text-sm font-bold text-[#0F172A]">Examination Schedules (${(store.state.exams || []).length})</h3>
                 <form id="adminAddExamForm" class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
@@ -2053,43 +2053,54 @@ export function renderAdminResources(container) {
                     <div class="p-3 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs">
                       <div>
                         <div class="font-semibold text-[#0F172A]">${esc(ex.title)} ${ex.courseCode ? `<span class="font-code text-[#2563EB]">(${esc(ex.courseCode)})</span>` : ''}</div>
-                        <div class="font-code text-[11px] text-slate-500">${esc(ex.date)} • ${esc(ex.time)} ${ex.venue ? `• ${esc(ex.venue)}` : ''}</div>
+                        <div class="font-code text-[11px] text-slate-500">${esc(ex.date)} • ${esc(ex.time)} ${ex.venue ? `• ${esc(ex.venue)}` : ''}${ex.targetClass && ex.targetClass !== 'ALL' ? ` • ${esc(ex.targetClass)}` : ''}</div>
                       </div>
-                      <button type="button" data-del-exam="${esc(ex.id)}" class="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"><span class="material-symbols-outlined text-[16px]">delete</span></button>
+                      <div class="flex items-center gap-1 shrink-0">
+                        <button type="button" data-edit-exam="${esc(ex.id)}" title="Edit Exam" class="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-[#0F172A]"><span class="material-symbols-outlined text-[16px]">edit</span></button>
+                        <button type="button" data-del-exam="${esc(ex.id)}" title="Delete Exam" class="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"><span class="material-symbols-outlined text-[16px]">delete</span></button>
+                      </div>
                     </div>
                   `).join('')}
                 </div>
               </div>
 
-              <!-- SMS Templates -->
+              <!-- Web Push Notification Templates (A-E) -->
               <div class="space-y-3">
-                <h3 class="font-headline text-sm font-bold text-[#0F172A]">SMS Reminder Templates</h3>
-                <form id="adminSmsTemplatesForm" class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
+                <h3 class="font-headline text-sm font-bold text-[#0F172A]">Web Push &amp; In-App Notification Templates</h3>
+                <form id="adminNotifTemplatesForm" class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
                   <div>
-                    <label class="block text-[11px] text-slate-500 mb-1">Exam Template ({subject}, {code}, {date}, {time}, {venue})</label>
-                    <textarea id="tplExamInp" rows="2" class="glass-input w-full px-3 py-2 text-xs font-code">${esc(store.state.smsTemplates?.exam || 'Live AI Classroom: Reminder for {subject} ({code}) exam on {date} at {time}. Venue: {venue}.')}</textarea>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">A. Exam Push Notification Template</label>
+                    <textarea id="tplExamInp" rows="2" class="glass-input w-full px-2.5 py-1.5 text-xs font-code"></textarea>
                   </div>
                   <div>
-                    <label class="block text-[11px] text-slate-500 mb-1">Assignment Template ({title}, {course}, {due})</label>
-                    <textarea id="tplAsgInp" rows="2" class="glass-input w-full px-3 py-2 text-xs font-code">${esc(store.state.smsTemplates?.assignment || 'Live AI Classroom: Assignment "{title}" ({course}) is due on {due}. Please submit before deadline.')}</textarea>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">B. Assignment Push Notification Template</label>
+                    <textarea id="tplAsgInp" rows="2" class="glass-input w-full px-2.5 py-1.5 text-xs font-code"></textarea>
                   </div>
                   <div>
-                    <label class="block text-[11px] text-slate-500 mb-1">Class Schedule Template ({subject}, {code}, {time}, {faculty})</label>
-                    <textarea id="tplClassInp" rows="2" class="glass-input w-full px-3 py-2 text-xs font-code">${esc(store.state.smsTemplates?.class || 'Live AI Classroom: Upcoming class {subject} ({code}) starts at {time} ({faculty}).')}</textarea>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">C. Class Schedule Push Notification Template</label>
+                    <textarea id="tplClassInp" rows="2" class="glass-input w-full px-2.5 py-1.5 text-xs font-code"></textarea>
                   </div>
-                  <button type="submit" class="btn-3d px-4 py-2 rounded-lg bg-[#0F172A] text-white text-xs font-label font-semibold">Save Templates</button>
+                  <div>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">D. General Notice Notification Template</label>
+                    <textarea id="tplNoticeInp" rows="2" class="glass-input w-full px-2.5 py-1.5 text-xs font-code"></textarea>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">E. Study Material Notification Template</label>
+                    <textarea id="tplMaterialInp" rows="2" class="glass-input w-full px-2.5 py-1.5 text-xs font-code"></textarea>
+                  </div>
+                  <button type="submit" class="btn-3d px-4 py-2 rounded-lg bg-[#0F172A] text-white text-xs font-label font-semibold">Save Notification Templates</button>
                 </form>
               </div>
             </div>
 
-            <!-- SMS Delivery Logs & Failed Messages -->
+            <!-- Notification Delivery Logs & Status -->
             <div class="space-y-2.5 pt-2 border-t border-slate-200">
               <div class="flex items-center justify-between">
-                <h3 class="font-headline text-sm font-bold text-[#0F172A]">Recent SMS Delivery Logs &amp; Status</h3>
-                <button id="refreshAdminSmsLogsBtn" type="button" class="text-xs font-code text-[#2563EB] hover:underline">Refresh Logs</button>
+                <h3 class="font-headline text-sm font-bold text-[#0F172A]">Recent Notification Delivery Logs &amp; Status</h3>
+                <button id="refreshAdminNotifLogsBtn" type="button" class="text-xs font-code text-[#2563EB] hover:underline">Refresh Logs</button>
               </div>
-              <div id="adminSmsLogsTable" class="overflow-x-auto rounded-xl border border-slate-200 text-xs">
-                <p class="p-4 text-slate-400">Loading SMS delivery logs...</p>
+              <div id="adminNotifLogsTable" class="overflow-x-auto rounded-xl border border-slate-200 text-xs">
+                <p class="p-4 text-slate-400">Loading notification delivery logs...</p>
               </div>
             </div>
           </section>
@@ -2193,62 +2204,73 @@ export function renderAdminResources(container) {
     });
   });
 
-  // Exam & SMS Reminder Center Handlers
+  // Exam & Smart Notification Center Handlers (Web Push + In-App)
   const adminToken = store.getAdminSession()?.token || '';
-  async function loadAdminSmsStatusAndLogs() {
-    const badge = container.querySelector('#adminSmsGatewayBadge');
-    const tbl = container.querySelector('#adminSmsLogsTable');
+  async function loadAdminNotifStatusAndLogs() {
+    const badge = container.querySelector('#adminNotifGatewayBadge');
+    const tbl = container.querySelector('#adminNotifLogsTable');
     if (!adminToken || !tbl) return;
     try {
-      const res = await fetch(`/api/sms/history?_t=${Date.now()}`, {
+      const res = await fetch(`/api/notifications/logs?_t=${Date.now()}`, {
         headers: { 'X-Auth-Token': adminToken },
         cache: 'no-store',
       });
       const data = await res.json();
       if (badge) {
-        badge.textContent = data.gatewayConfigured ? `Gateway Active: ${data.provider.toUpperCase()}` : 'Gateway Not Configured (Set API Keys in Vercel)';
-        badge.className = `px-2.5 py-0.5 rounded-full font-code text-[11px] font-semibold ${data.gatewayConfigured ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`;
+        badge.textContent = data.pushEnabled
+          ? `Web Push Active (${data.subscribedDevicesCount || 0} device(s))`
+          : 'Web Push VAPID Keys Missing';
+        badge.className = `px-2.5 py-0.5 rounded-full font-code text-[11px] font-semibold ${data.pushEnabled ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`;
+      }
+      if (data.templates) {
+        if (container.querySelector('#tplExamInp')) container.querySelector('#tplExamInp').value = data.templates.exam || '';
+        if (container.querySelector('#tplAsgInp')) container.querySelector('#tplAsgInp').value = data.templates.assignment || '';
+        if (container.querySelector('#tplClassInp')) container.querySelector('#tplClassInp').value = data.templates.class || '';
+        if (container.querySelector('#tplNoticeInp')) container.querySelector('#tplNoticeInp').value = data.templates.notice || '';
+        if (container.querySelector('#tplMaterialInp')) container.querySelector('#tplMaterialInp').value = data.templates.material || '';
       }
       const logs = data.logs || [];
-      tbl.innerHTML = logs.length === 0 ? '<p class="p-4 text-slate-400">No SMS logs recorded yet.</p>' : `
+      tbl.innerHTML = logs.length === 0 ? '<p class="p-4 text-slate-400">No push notification deliveries recorded yet.</p>' : `
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="bg-slate-50 border-b border-slate-200 font-code text-[10px] uppercase text-slate-500">
-              <th class="p-2.5">Student / Phone</th>
+              <th class="p-2.5">Student / Device</th>
               <th class="p-2.5">Type</th>
               <th class="p-2.5">Message</th>
+              <th class="p-2.5">Sent Time</th>
               <th class="p-2.5">Status</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100">
-            ${logs.slice(0, 20).map((l) => `
+            ${logs.slice(0, 25).map((l) => `
               <tr>
-                <td class="p-2.5"><div class="font-semibold text-[#0F172A]">${esc(l.studentName || l.studentId)}</div><div class="font-code text-[10px] text-slate-500">${esc(l.phone)}</div></td>
-                <td class="p-2.5 font-code uppercase text-[#2563EB]">${esc(l.category)}</td>
+                <td class="p-2.5"><div class="font-semibold text-[#0F172A]">${esc(l.studentName || l.studentId)}</div><div class="font-code text-[10px] text-slate-500">${esc(l.device || 'Web Push')}</div></td>
+                <td class="p-2.5 font-code uppercase text-[#2563EB]">${esc(l.type || 'general')}</td>
                 <td class="p-2.5 text-slate-700 max-w-xs">${esc(l.message)}${l.error ? `<div class="text-[10px] font-code text-rose-600 mt-0.5">${esc(l.error)}</div>` : ''}</td>
-                <td class="p-2.5"><span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${l.status === 'sent' || l.status === 'delivered' ? 'bg-emerald-100 text-emerald-700' : l.status === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700'}">${esc(l.status)}</span></td>
+                <td class="p-2.5 font-code text-[10px] text-slate-500 whitespace-nowrap">${l.createdAt ? new Date(l.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' }) : ''}</td>
+                <td class="p-2.5"><span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${l.status === 'delivered' || l.status === 'sent' ? 'bg-emerald-100 text-emerald-700' : l.status === 'queued' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700'}">${esc(l.status)}</span></td>
               </tr>
             `).join('')}
           </tbody>
         </table>
       `;
     } catch {
-      if (tbl) tbl.innerHTML = '<p class="p-4 text-rose-600">Unable to load SMS logs.</p>';
+      if (tbl) tbl.innerHTML = '<p class="p-4 text-rose-600">Unable to load notification logs.</p>';
     }
   }
-  loadAdminSmsStatusAndLogs();
+  loadAdminNotifStatusAndLogs();
 
-  container.querySelector('#refreshAdminSmsLogsBtn')?.addEventListener('click', loadAdminSmsStatusAndLogs);
+  container.querySelector('#refreshAdminNotifLogsBtn')?.addEventListener('click', loadAdminNotifStatusAndLogs);
 
-  container.querySelector('#runSmsSchedulerBtn')?.addEventListener('click', async () => {
-    const res = await fetch('/api/sms/run-now', {
+  container.querySelector('#runNotifSchedulerBtn')?.addEventListener('click', async () => {
+    const res = await fetch('/api/notifications/run-now', {
       method: 'POST',
       headers: { 'X-Auth-Token': adminToken },
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) { showToast(data.error || 'Scheduler failed.', 'error'); return; }
-    showToast(`Scheduler checked: ${data.processed} due, ${data.sent} sent, ${data.failed} failed.`, data.failed > 0 ? 'warning' : 'success');
-    loadAdminSmsStatusAndLogs();
+    showToast(`Notification scheduler checked: ${data.processed} due, ${data.sent} delivered, ${data.failed} failed.`, data.failed > 0 ? 'warning' : 'success');
+    loadAdminNotifStatusAndLogs();
   });
 
   container.querySelector('#adminAddExamForm')?.addEventListener('submit', async (e) => {
@@ -2265,6 +2287,51 @@ export function renderAdminResources(container) {
     showToast('Exam schedule added & notification sent!', 'success');
   });
 
+  container.querySelectorAll('[data-edit-exam]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const ex = (store.state.exams || []).find((x) => x.id === btn.dataset.editExam);
+      if (!ex) return;
+      openModal(`
+        <div class="p-6 space-y-4">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <h3 class="font-headline font-bold text-base text-[#0F172A]">Edit Examination Schedule</h3>
+            <button type="button" data-close-modal class="text-slate-400 hover:text-[#0F172A]"><span class="material-symbols-outlined">close</span></button>
+          </div>
+          <form id="editExamModalForm" class="space-y-3 text-xs">
+            <input id="edExTitle" type="text" required value="${esc(ex.title)}" class="glass-input w-full px-3 py-2" placeholder="Subject / Exam Title" />
+            <div class="grid grid-cols-2 gap-2">
+              <input id="edExCode" type="text" value="${esc(ex.courseCode || '')}" class="glass-input px-3 py-2 font-code" placeholder="Course Code" />
+              <input id="edExClass" type="text" value="${esc(ex.targetClass || 'ALL')}" class="glass-input px-3 py-2 font-code" placeholder="Target Class" />
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <input id="edExDate" type="date" required value="${esc(ex.date)}" class="glass-input px-2.5 py-2 font-code" />
+              <input id="edExTime" type="text" required value="${esc(ex.time)}" class="glass-input px-2.5 py-2 font-code" />
+              <input id="edExVenue" type="text" value="${esc(ex.venue || '')}" class="glass-input px-2.5 py-2" placeholder="Venue" />
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" data-close-modal class="px-4 py-2 rounded-lg border border-slate-200 text-slate-600">Cancel</button>
+              <button type="submit" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white font-semibold">Save &amp; Notify</button>
+            </div>
+          </form>
+        </div>
+      `, (host) => {
+        host.querySelector('#editExamModalForm').addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          await store.updateExam(ex.id, {
+            title: host.querySelector('#edExTitle').value.trim(),
+            courseCode: host.querySelector('#edExCode').value.trim().toUpperCase(),
+            targetClass: host.querySelector('#edExClass').value.trim() || 'ALL',
+            date: host.querySelector('#edExDate').value,
+            time: host.querySelector('#edExTime').value.trim(),
+            venue: host.querySelector('#edExVenue').value.trim(),
+          });
+          closeModal();
+          showToast('Exam updated & students notified!', 'success');
+        });
+      });
+    });
+  });
+
   container.querySelectorAll('[data-del-exam]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       await store.deleteExam(btn.dataset.delExam);
@@ -2272,14 +2339,22 @@ export function renderAdminResources(container) {
     });
   });
 
-  container.querySelector('#adminSmsTemplatesForm')?.addEventListener('submit', async (e) => {
+  container.querySelector('#adminNotifTemplatesForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    await store.updateSmsTemplates({
+    const templates = {
       exam: container.querySelector('#tplExamInp').value.trim(),
       assignment: container.querySelector('#tplAsgInp').value.trim(),
       class: container.querySelector('#tplClassInp').value.trim(),
+      notice: container.querySelector('#tplNoticeInp').value.trim(),
+      material: container.querySelector('#tplMaterialInp').value.trim(),
+    };
+    const res = await fetch('/api/notifications/templates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Auth-Token': adminToken },
+      body: JSON.stringify({ templates }),
     });
-    showToast('SMS templates saved!', 'success');
+    if (!res.ok) { showToast('Failed to save templates.', 'error'); return; }
+    showToast('Notification templates saved!', 'success');
   });
 }
 
@@ -2772,24 +2847,24 @@ export function renderAdminTimetable(container) {
             `}
           </section>
 
-          <!-- Exam Schedules & AI SMS Reminder Center -->
+          <!-- Exam Schedules & Smart Notification Center (Web Push + In-App) -->
           <section class="lg:col-span-3 admin-card p-6 space-y-6">
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
               <div>
                 <div class="flex items-center gap-2 flex-wrap">
-                  <h2 class="font-headline text-lg font-bold text-[#0F172A]">Exam Schedules &amp; AI SMS Reminder Center</h2>
-                  <span id="adminSmsGatewayBadge" class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 font-code text-[11px]">Checking Gateway...</span>
+                  <h2 class="font-headline text-lg font-bold text-[#0F172A]">Exam Schedules &amp; Smart Notification Center</h2>
+                  <span id="adminNotifGatewayBadge" class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 font-code text-[11px]">Checking Web Push...</span>
                 </div>
-                <p class="text-xs text-slate-500 mt-0.5">Schedule exams, manage SMS templates, run automated checks, and monitor delivery status</p>
+                <p class="text-xs text-slate-500 mt-0.5">Schedule exams, manage Web Push templates, run automated deadline checks, and monitor delivery status</p>
               </div>
-              <button id="runSmsSchedulerBtn" type="button" class="btn-3d px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-label font-semibold flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-[16px]">send</span>
-                <span>Run SMS Scheduler Now</span>
+              <button id="runNotifSchedulerBtn" type="button" class="btn-3d px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-label font-semibold flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[16px]">notifications_active</span>
+                <span>Run Notification Scheduler Now</span>
               </button>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <!-- Exam Schedules -->
+              <!-- Exam Schedules (Preserved Layout + Edit) -->
               <div class="space-y-3">
                 <h3 class="font-headline text-sm font-bold text-[#0F172A]">Examination Schedules (${(store.state.exams || []).length})</h3>
                 <form id="adminAddExamForm" class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
@@ -2817,43 +2892,54 @@ export function renderAdminTimetable(container) {
                     <div class="p-3 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 text-xs">
                       <div>
                         <div class="font-semibold text-[#0F172A]">${esc(ex.title)} ${ex.courseCode ? `<span class="font-code text-[#2563EB]">(${esc(ex.courseCode)})</span>` : ''}</div>
-                        <div class="font-code text-[11px] text-slate-500">${esc(ex.date)} • ${esc(ex.time)} ${ex.venue ? `• ${esc(ex.venue)}` : ''}</div>
+                        <div class="font-code text-[11px] text-slate-500">${esc(ex.date)} • ${esc(ex.time)} ${ex.venue ? `• ${esc(ex.venue)}` : ''}${ex.targetClass && ex.targetClass !== 'ALL' ? ` • ${esc(ex.targetClass)}` : ''}</div>
                       </div>
-                      <button type="button" data-del-exam="${esc(ex.id)}" class="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"><span class="material-symbols-outlined text-[16px]">delete</span></button>
+                      <div class="flex items-center gap-1 shrink-0">
+                        <button type="button" data-edit-exam="${esc(ex.id)}" title="Edit Exam" class="p-1.5 rounded hover:bg-slate-100 text-slate-500 hover:text-[#0F172A]"><span class="material-symbols-outlined text-[16px]">edit</span></button>
+                        <button type="button" data-del-exam="${esc(ex.id)}" title="Delete Exam" class="p-1.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600"><span class="material-symbols-outlined text-[16px]">delete</span></button>
+                      </div>
                     </div>
                   `).join('')}
                 </div>
               </div>
 
-              <!-- SMS Templates -->
+              <!-- Web Push Notification Templates (A-E) -->
               <div class="space-y-3">
-                <h3 class="font-headline text-sm font-bold text-[#0F172A]">SMS Reminder Templates</h3>
-                <form id="adminSmsTemplatesForm" class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5 text-xs">
+                <h3 class="font-headline text-sm font-bold text-[#0F172A]">Web Push &amp; In-App Notification Templates</h3>
+                <form id="adminNotifTemplatesForm" class="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
                   <div>
-                    <label class="block text-[11px] text-slate-500 mb-1">Exam Template ({subject}, {code}, {date}, {time}, {venue})</label>
-                    <textarea id="tplExamInp" rows="2" class="glass-input w-full px-3 py-2 text-xs font-code">${esc(store.state.smsTemplates?.exam || 'Live AI Classroom: Reminder for {subject} ({code}) exam on {date} at {time}. Venue: {venue}.')}</textarea>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">A. Exam Push Notification Template</label>
+                    <textarea id="tplExamInp" rows="2" class="glass-input w-full px-2.5 py-1.5 text-xs font-code"></textarea>
                   </div>
                   <div>
-                    <label class="block text-[11px] text-slate-500 mb-1">Assignment Template ({title}, {course}, {due})</label>
-                    <textarea id="tplAsgInp" rows="2" class="glass-input w-full px-3 py-2 text-xs font-code">${esc(store.state.smsTemplates?.assignment || 'Live AI Classroom: Assignment "{title}" ({course}) is due on {due}. Please submit before deadline.')}</textarea>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">B. Assignment Push Notification Template</label>
+                    <textarea id="tplAsgInp" rows="2" class="glass-input w-full px-2.5 py-1.5 text-xs font-code"></textarea>
                   </div>
                   <div>
-                    <label class="block text-[11px] text-slate-500 mb-1">Class Schedule Template ({subject}, {code}, {time}, {faculty})</label>
-                    <textarea id="tplClassInp" rows="2" class="glass-input w-full px-3 py-2 text-xs font-code">${esc(store.state.smsTemplates?.class || 'Live AI Classroom: Upcoming class {subject} ({code}) starts at {time} ({faculty}).')}</textarea>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">C. Class Schedule Push Notification Template</label>
+                    <textarea id="tplClassInp" rows="2" class="glass-input w-full px-2.5 py-1.5 text-xs font-code"></textarea>
                   </div>
-                  <button type="submit" class="btn-3d px-4 py-2 rounded-lg bg-[#0F172A] text-white text-xs font-label font-semibold">Save Templates</button>
+                  <div>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">D. General Notice Notification Template</label>
+                    <textarea id="tplNoticeInp" rows="2" class="glass-input w-full px-2.5 py-1.5 text-xs font-code"></textarea>
+                  </div>
+                  <div>
+                    <label class="block text-[11px] text-slate-500 mb-0.5">E. Study Material Notification Template</label>
+                    <textarea id="tplMaterialInp" rows="2" class="glass-input w-full px-2.5 py-1.5 text-xs font-code"></textarea>
+                  </div>
+                  <button type="submit" class="btn-3d px-4 py-2 rounded-lg bg-[#0F172A] text-white text-xs font-label font-semibold">Save Notification Templates</button>
                 </form>
               </div>
             </div>
 
-            <!-- SMS Delivery Logs & Failed Messages -->
+            <!-- Notification Delivery Logs & Status -->
             <div class="space-y-2.5 pt-2 border-t border-slate-200">
               <div class="flex items-center justify-between">
-                <h3 class="font-headline text-sm font-bold text-[#0F172A]">Recent SMS Delivery Logs &amp; Status</h3>
-                <button id="refreshAdminSmsLogsBtn" type="button" class="text-xs font-code text-[#2563EB] hover:underline">Refresh Logs</button>
+                <h3 class="font-headline text-sm font-bold text-[#0F172A]">Recent Notification Delivery Logs &amp; Status</h3>
+                <button id="refreshAdminNotifLogsBtn" type="button" class="text-xs font-code text-[#2563EB] hover:underline">Refresh Logs</button>
               </div>
-              <div id="adminSmsLogsTable" class="overflow-x-auto rounded-xl border border-slate-200 text-xs">
-                <p class="p-4 text-slate-400">Loading SMS delivery logs...</p>
+              <div id="adminNotifLogsTable" class="overflow-x-auto rounded-xl border border-slate-200 text-xs">
+                <p class="p-4 text-slate-400">Loading notification delivery logs...</p>
               </div>
             </div>
           </section>
