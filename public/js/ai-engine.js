@@ -4,30 +4,34 @@ async function callGeminiAPI(prompt, imageBase64 = null, mimeType = 'image/jpeg'
   const apiKey = store.getGeminiKey();
   if (!apiKey) return null;
 
-  const parts = [{ text: prompt }];
-  if (imageBase64) {
-    parts.push({
-      inline_data: {
-        mime_type: mimeType,
-        data: imageBase64,
-      },
-    });
-  }
+  const input = imageBase64
+    ? [
+        { type: 'text', text: prompt },
+        { type: 'image', data: imageBase64, mime_type: mimeType },
+      ]
+    : prompt;
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const res = await fetch(endpoint, {
+  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
     body: JSON.stringify({
-      contents: [{ parts }],
-      generationConfig: { temperature: 0.35, maxOutputTokens: 900 },
+      model: 'gemini-3.8-flash',
+      input,
     }),
   });
 
   if (!res.ok) {
-    throw new Error(`Gemini API returned ${res.status}`);
+    throw new Error(`Gemini Interactions API returned ${res.status}`);
   }
   const data = await res.json();
+  if (typeof data?.output_text === 'string' && data.output_text.trim()) return data.output_text.trim();
+  if (Array.isArray(data?.outputs)) {
+    const txt = data.outputs.filter((o) => o && (o.type === 'text' || typeof o.text === 'string')).map((o) => o.text || '').join('\n').trim();
+    if (txt) return txt;
+  }
   return data?.candidates?.[0]?.content?.parts?.[0]?.text || null;
 }
 

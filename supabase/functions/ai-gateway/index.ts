@@ -39,22 +39,25 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const parts: Array<Record<string, unknown>> = [{ text: prompt.slice(0, 18000) }];
-    if (imageBase64) {
-      parts.push({ inline_data: { mime_type: mimeType, data: imageBase64 } });
-    }
+    const textPrompt = prompt.slice(0, 18000);
+    const input = imageBase64
+      ? [
+          { type: 'text', text: textPrompt },
+          { type: 'image', data: imageBase64.replace(/^data:[^;]+;base64,/, ''), mime_type: mimeType },
+        ]
+      : textPrompt;
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: { temperature: 0.35, maxOutputTokens: 1600 },
-        }),
-      }
-    );
+    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        model: 'gemini-3.8-flash',
+        input,
+      }),
+    });
 
     const data = await res.json().catch(() => ({}));
     if (res.status === 429) {
@@ -65,13 +68,18 @@ Deno.serve(async (req: Request) => {
     }
     if (!res.ok) {
       return new Response(
-        JSON.stringify({ ok: false, error: data?.error?.message || `Gemini HTTP ${res.status}` }),
+        JSON.stringify({ ok: false, error: data?.error?.message || `Gemini Interactions HTTP ${res.status}` }),
         { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    return new Response(JSON.stringify({ ok: true, model: 'gemini-2.5-flash', text }), {
+    const text =
+      (typeof data?.output_text === 'string' && data.output_text.trim()) ||
+      (Array.isArray(data?.outputs)
+        ? data.outputs.filter((o: Record<string, unknown>) => o && (o.type === 'text' || typeof o.text === 'string')).map((o: Record<string, unknown>) => String(o.text || '')).join('\n').trim()
+        : '') ||
+      '';
+    return new Response(JSON.stringify({ ok: true, model: 'gemini-3.8-flash', text }), {
       status: 200,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });

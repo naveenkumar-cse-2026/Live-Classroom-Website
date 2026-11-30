@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS public.ai_usage_logs (
   user_id       TEXT NOT NULL,
   role          TEXT NOT NULL,
   tool_id       TEXT NOT NULL,
-  model         TEXT NOT NULL DEFAULT 'gemini-2.5-flash',
+  model         TEXT NOT NULL DEFAULT 'gemini-3.8-flash',
   status        TEXT NOT NULL CHECK (status IN ('success', 'quota_exceeded', 'error')),
   tokens_est    INTEGER NOT NULL DEFAULT 0,
   error_message TEXT,

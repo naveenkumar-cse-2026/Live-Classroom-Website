@@ -215,7 +215,7 @@ export async function renderAiHubView(container, mode = 'student') {
             : renderMobileMenuButton()}
           <div>
             <h1 class="font-headline text-lg sm:text-xl font-bold text-[#0F172A]">AI Hub – Powered by Live AI Classroom</h1>
-            <p class="text-xs text-slate-500">${titleMap[mode]} • Free-First Gemini 2.5 Integration</p>
+            <p class="text-xs text-slate-500">${titleMap[mode]} • Free-First Gemini 3.8 Flash (Interactions API)</p>
           </div>
         </div>
         <div class="flex items-center gap-2">
@@ -287,7 +287,7 @@ export async function renderAiHubView(container, mode = 'student') {
     const kPill = container.querySelector('#aiKeyPill');
     if (qPill) qPill.textContent = `Usage: ${statusData.usedToday}/${statusData.dailyLimit} today`;
     if (kPill) {
-      kPill.textContent = statusData.geminiConfigured ? 'Gemini 2.5 Connected' : 'GEMINI_API_KEY Not Set';
+      kPill.textContent = statusData.geminiConfigured ? 'Gemini 3.8 Connected' : 'GEMINI_API_KEY Not Set';
       kPill.className = `px-2.5 py-1 rounded-full border font-code text-[11px] font-semibold ${statusData.geminiConfigured ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-amber-50 border-amber-200 text-amber-800'}`;
     }
     renderToolsGrid();
@@ -478,7 +478,7 @@ export async function renderAiHubView(container, mode = 'student') {
 
     resHost.innerHTML = `
       <div class="flex items-center justify-between gap-2">
-        <span class="font-code text-[11px] text-[#2563EB] font-semibold">${esc(data.model || 'gemini-2.5-flash')}</span>
+        <span class="font-code text-[11px] text-[#2563EB] font-semibold">${esc(data.model || 'gemini-3.8-flash')}</span>
         <button id="aiExportResultBtn" type="button" class="text-[11px] font-code text-slate-600 hover:text-[#0F172A] underline">Export .txt</button>
       </div>
       ${Array.isArray(data.sources) && data.sources.length ? `

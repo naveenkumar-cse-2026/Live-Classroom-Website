@@ -1,12 +1,15 @@
 /**
  * Centralized Server-Side AI Service — Live AI Classroom (25 Capabilities)
- * - Uses Google Gemini free-tier model (gemini-2.5-flash) & text-embedding-004
+ * - Uses Google Gemini Interactions API with free-tier model (gemini-3.8-flash) & text-embedding-004
  * - Enforces role-based tool access, rate limiting, per-user daily quota, and usage logging
  * - NEVER exposes GEMINI_API_KEY to the frontend
  * - NEVER fakes AI output when API key is missing or quota is exhausted
  */
 
 const crypto = require('crypto');
+
+const GEMINI_MODEL = 'gemini-3.8-flash';
+const INTERACTIONS_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
 const RATE_WINDOW_MS = 60 * 1000;
 const MAX_REQ_PER_MIN = 15;
@@ -72,7 +75,22 @@ function getDailyUsageCount(db, userId) {
   ).length;
 }
 
-async function callGeminiServer({ prompt, imageBase64 = null, mimeType = 'image/jpeg', maxOutputTokens = 1600 }) {
+function extractInteractionText(data) {
+  if (typeof data?.output_text === 'string' && data.output_text.trim()) {
+    return data.output_text.trim();
+  }
+  if (Array.isArray(data?.outputs)) {
+    const texts = data.outputs
+      .filter((o) => o && (o.type === 'text' || typeof o.text === 'string'))
+      .map((o) => o.text || '')
+      .filter(Boolean);
+    if (texts.length) return texts.join('\n').trim();
+  }
+  const candText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  return typeof candText === 'string' ? candText.trim() : '';
+}
+
+async function callGeminiServer({ prompt, imageBase64 = null, mimeType = 'image/jpeg', systemInstruction = '' }) {
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
     return {
@@ -83,31 +101,38 @@ async function callGeminiServer({ prompt, imageBase64 = null, mimeType = 'image/
     };
   }
 
-  const parts = [{ text: String(prompt || '').slice(0, 20000) }];
-  if (imageBase64) {
-    parts.push({
-      inline_data: {
-        mime_type: mimeType || 'image/jpeg',
-        data: String(imageBase64).replace(/^data:[^;]+;base64,/, ''),
-      },
-    });
+  const textPrompt = String(prompt || '').slice(0, 20000);
+  const input = imageBase64
+    ? [
+        { type: 'text', text: textPrompt },
+        {
+          type: 'image',
+          data: String(imageBase64).replace(/^data:[^;]+;base64,/, ''),
+          mime_type: mimeType || 'image/jpeg',
+        },
+      ]
+    : textPrompt;
+
+  const bodyPayload = {
+    model: GEMINI_MODEL,
+    input,
+  };
+  if (systemInstruction) {
+    bodyPayload.system_instruction = String(systemInstruction).slice(0, 4000);
   }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25000);
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          contents: [{ parts }],
-          generationConfig: { temperature: 0.35, maxOutputTokens },
-        }),
-      }
-    );
+    const res = await fetch(INTERACTIONS_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      signal: controller.signal,
+      body: JSON.stringify(bodyPayload),
+    });
     clearTimeout(timeout);
     const data = await res.json().catch(() => ({}));
     if (res.status === 429) {
@@ -124,14 +149,14 @@ async function callGeminiServer({ prompt, imageBase64 = null, mimeType = 'image/
         ok: false,
         configured: true,
         statusCode: 502,
-        error: data?.error?.message || `Gemini API returned HTTP ${res.status}`,
+        error: data?.error?.message || `Gemini Interactions API returned HTTP ${res.status}`,
       };
     }
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const text = extractInteractionText(data);
     if (!text) {
       return { ok: false, configured: true, statusCode: 502, error: 'Gemini returned an empty response.' };
     }
-    return { ok: true, configured: true, model: 'gemini-2.5-flash', text };
+    return { ok: true, configured: true, model: GEMINI_MODEL, text };
   } catch (err) {
     clearTimeout(timeout);
     return {
@@ -313,7 +338,7 @@ async function executeAiTool({ db, session, toolId, input = {}, officialSlots = 
       userId: session.userId,
       role: session.role,
       toolId,
-      model: qEmb ? 'text-embedding-004+gemini-2.5-flash' : 'lexical+gemini-2.5-flash',
+      model: qEmb ? `text-embedding-004+${GEMINI_MODEL}` : `lexical+${GEMINI_MODEL}`,
       status: gemRes.ok ? 'success' : (gemRes.quotaExceeded ? 'quota_exceeded' : 'error'),
       error: gemRes.error || '',
       createdAt: new Date().toISOString(),
@@ -337,7 +362,7 @@ async function executeAiTool({ db, session, toolId, input = {}, officialSlots = 
     userId: session.userId,
     role: session.role,
     toolId,
-    model: 'gemini-2.5-flash',
+    model: GEMINI_MODEL,
     status: gemRes.ok ? 'success' : (gemRes.quotaExceeded ? 'quota_exceeded' : 'error'),
     error: gemRes.error || '',
     createdAt: new Date().toISOString(),
