@@ -95,16 +95,19 @@ function renderCurrentRoute() {
     }
   }
 
-  if (lastRoute && lastRoute !== route) {
+  const isRouteChange = lastRoute !== route;
+  if (lastRoute && isRouteChange) {
     cleanupStudentViews();
     window.scrollTo({ top: 0 });
   }
   lastRoute = route;
 
   const handler = ROUTES[route] || renderAuthView;
-  appEl.classList.remove('route-enter');
-  void appEl.offsetWidth;
-  appEl.classList.add('route-enter');
+  if (isRouteChange) {
+    appEl.classList.remove('route-enter');
+    void appEl.offsetWidth;
+    appEl.classList.add('route-enter');
+  }
   handler(appEl, query);
   init3DTilt(appEl);
   renderGlobalAlert();
@@ -117,11 +120,16 @@ store.subscribe((_state, remoteNote) => {
   const activeTag = document.activeElement?.tagName;
   const activeId = document.activeElement?.id;
   const modalOpen = document.getElementById('modal-host')?.innerHTML.trim().length > 0;
+  const { route } = parseHash();
+  const isAiHubRoute = route === 'student/ai' || route === 'teacher/ai' || route === 'admin/ai';
 
   renderGlobalAlert();
   if (remoteNote && String(remoteNote).trim()) {
     showToast(`Live Update: ${remoteNote}`, 'blue');
   }
+
+  // Never tear down active AI Hub workspace on background store syncs
+  if (isAiHubRoute) return;
 
   if (!modalOpen && activeTag !== 'INPUT' && activeTag !== 'TEXTAREA' && activeTag !== 'SELECT') {
     renderCurrentRoute();

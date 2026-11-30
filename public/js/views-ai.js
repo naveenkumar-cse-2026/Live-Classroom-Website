@@ -11,6 +11,7 @@ import {
 
 let aiHubSearch = '';
 let activeAiToolId = null;
+const aiToolThreads = {}; // { [toolId]: Array<{ prompt, data, input, createdAt }> }
 
 async function extractPdfTextWithPdfJs(file) {
   if (!window.pdfjsLib) throw new Error('PDF.js library not loaded.');
@@ -347,8 +348,14 @@ export async function renderAiHubView(container, mode = 'student') {
     container.querySelector('#aiActiveToolDesc').textContent = tool.desc;
     container.querySelector('#aiToolInputsHost').innerHTML = renderToolFormHtml(toolId);
     const resHost = container.querySelector('#aiResultHost');
-    resHost.classList.add('hidden');
-    resHost.innerHTML = '';
+    const existingThread = aiToolThreads[toolId] || [];
+    if (existingThread.length > 0) {
+      const latest = existingThread[existingThread.length - 1];
+      renderInteractiveOutput(toolId, latest.data, latest.input);
+    } else {
+      resHost.classList.add('hidden');
+      resHost.innerHTML = '';
+    }
 
     // Bind PDF.js
     container.querySelector('#aiPdfFileInp')?.addEventListener('change', async (e) => {
@@ -485,20 +492,39 @@ export async function renderAiHubView(container, mode = 'student') {
       } catch {}
     }
 
+    const thread = aiToolThreads[toolId] || [];
     resHost.innerHTML = `
       <div class="flex items-center justify-between gap-2">
         <span class="font-code text-[11px] text-[#2563EB] font-semibold">${esc(data.model || 'gemini-3.8-flash')}</span>
-        <button id="aiExportResultBtn" type="button" class="text-[11px] font-code text-slate-600 hover:text-[#0F172A] underline">Export .txt</button>
+        <div class="flex items-center gap-3">
+          <button id="aiExportResultBtn" type="button" class="text-[11px] font-code text-slate-600 hover:text-[#0F172A] underline">Export .txt</button>
+          <button id="aiClearResultBtn" type="button" class="text-[11px] font-code text-rose-600 hover:text-rose-700 underline">Clear</button>
+        </div>
       </div>
       ${Array.isArray(data.sources) && data.sources.length ? `
         <div class="p-2.5 rounded-lg bg-white border border-slate-200">
           <div class="font-semibold text-[#0F172A] mb-1">Matched College Sources:</div>
           ${data.sources.map((s) => `<div class="text-[11px] text-slate-600">• [${esc(s.type)}] ${esc(s.title)} (score: ${s.score})</div>`).join('')}
         </div>` : ''}
-      <pre class="whitespace-pre-wrap font-body text-xs text-[#0F172A] leading-relaxed">${esc(data.text)}</pre>
+      <div class="space-y-3">
+        ${(thread.length ? thread : [{ prompt: input.prompt || input.topic || '', data }]).map((item, idx) => `
+          <div class="p-3 rounded-lg bg-white border border-slate-200 space-y-2">
+            ${item.prompt ? `<div class="text-[11px] font-semibold text-[#2563EB]">Q${idx + 1}: ${esc(item.prompt)}</div>` : ''}
+            <pre class="whitespace-pre-wrap font-body text-xs text-[#0F172A] leading-relaxed">${esc(item.data.text)}</pre>
+          </div>
+        `).join('')}
+      </div>
     `;
     resHost.querySelector('#aiExportResultBtn')?.addEventListener('click', () => {
-      downloadTextFile(`LiveAI_${toolId}.txt`, data.text);
+      const fullText = (thread.length ? thread : [{ prompt: input.prompt || '', data }])
+        .map((it, i) => `Q${i + 1}: ${it.prompt}\n\n${it.data.text}`)
+        .join('\n\n---\n\n');
+      downloadTextFile(`LiveAI_${toolId}.txt`, fullText);
+    });
+    resHost.querySelector('#aiClearResultBtn')?.addEventListener('click', () => {
+      aiToolThreads[toolId] = [];
+      resHost.innerHTML = '';
+      resHost.classList.add('hidden');
     });
   }
 
@@ -506,14 +532,17 @@ export async function renderAiHubView(container, mode = 'student') {
     const host = container.querySelector('#aiHistoryHost');
     if (!host) return;
     const convs = statusData.conversations || [];
-    host.innerHTML = convs.length === 0 ? '<p>No AI conversations yet. Select any tool above to start.</p>' : convs.slice(0, 8).map((c) => `
-      <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-        <div class="flex items-center justify-between gap-2">
-          <span class="font-code text-[10px] text-[#2563EB] font-semibold">${esc(c.toolName || c.toolId)}</span>
-          <span class="font-code text-[10px] text-slate-400">${new Date(c.createdAt).toLocaleString()}</span>
-        </div>
-        <div class="font-medium text-[#0F172A] truncate">${esc(c.prompt)}</div>
-      </div>
+    host.innerHTML = convs.length === 0 ? '<p>No AI conversations yet. Select any tool above to start.</p>' : convs.slice(0, 10).map((c) => `
+      <details class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+        <summary class="cursor-pointer list-none">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-code text-[10px] text-[#2563EB] font-semibold">${esc(c.toolName || c.toolId)}</span>
+            <span class="font-code text-[10px] text-slate-400">${new Date(c.createdAt).toLocaleString()}</span>
+          </div>
+          <div class="font-medium text-[#0F172A] mt-0.5">${esc(c.prompt)}</div>
+        </summary>
+        ${c.response ? `<pre class="mt-2 pt-2 border-t border-slate-200 whitespace-pre-wrap font-body text-xs text-slate-700 leading-relaxed">${esc(c.response)}</pre>` : ''}
+      </details>
     `).join('');
   }
 
@@ -581,6 +610,13 @@ export async function renderAiHubView(container, mode = 'student') {
         showToast(data.error || 'AI request failed', 'error');
         return;
       }
+      if (!aiToolThreads[activeAiToolId]) aiToolThreads[activeAiToolId] = [];
+      aiToolThreads[activeAiToolId].push({
+        prompt: input.prompt || input.topic || input.subject || input.title || '',
+        data,
+        input,
+        createdAt: new Date().toISOString(),
+      });
       renderInteractiveOutput(activeAiToolId, data, input);
       await loadStatus();
     } catch {
@@ -592,4 +628,7 @@ export async function renderAiHubView(container, mode = 'student') {
   });
 
   await loadStatus();
+  if (activeAiToolId) {
+    openToolWorkspace(activeAiToolId);
+  }
 }
