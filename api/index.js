@@ -28,6 +28,7 @@ const {
   DAILY_QUOTA,
   getGeminiApiKey,
   getDailyUsageCount,
+  checkGeminiHealth,
   executeAiTool,
 } = require('./ai-service');
 
@@ -1740,9 +1741,13 @@ module.exports = async function handler(req, res) {
       const dailyLimit = DAILY_QUOTA[session.role] || 40;
       const myConvs = (db.aiConversations || []).filter((c) => c.userId === session.userId).slice(0, 25);
       const myQuizzes = (db.aiQuizAttempts || []).filter((q) => q.studentId === session.userId).slice(0, 20);
+      const health = await checkGeminiHealth();
       return sendJson(res, 200, {
         ok: true,
-        geminiConfigured: Boolean(getGeminiApiKey()),
+        geminiConfigured: health.configured,
+        geminiHealthy: health.healthy,
+        geminiModel: health.activeModel,
+        geminiStatusReason: health.reason,
         role: session.role,
         usedToday,
         dailyLimit,

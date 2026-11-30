@@ -8,8 +8,14 @@
 
 const crypto = require('crypto');
 
-const GEMINI_MODEL = 'gemini-3.8-flash';
+const GEMINI_MODEL = (process.env.GEMINI_MODEL || 'gemini-3.8-flash').trim();
+const GEMINI_FALLBACK_MODELS = (process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.5-flash-lite,gemini-3.1-flash-lite')
+  .split(',')
+  .map((s) => s.trim())
+  .filter((m) => m && m !== GEMINI_MODEL);
 const INTERACTIONS_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+const MAX_RETRY_ATTEMPTS = 3;
+let _healthCache = { checkedAt: 0, result: null };
 
 const RATE_WINDOW_MS = 60 * 1000;
 const MAX_REQ_PER_MIN = 15;
@@ -90,6 +96,124 @@ function extractInteractionText(data) {
   return typeof candText === 'string' ? candText.trim() : '';
 }
 
+function classifyGeminiError(httpStatus, data, headers = null) {
+  const errObj = data?.error || {};
+  const rawMsg = String(errObj.message || data?.message || `Gemini Interactions API returned HTTP ${httpStatus}`);
+  const statusStr = String(errObj.status || '').toUpperCase();
+  const lowerMsg = rawMsg.toLowerCase();
+
+  // Never retry invalid API key, permission, bad request, or invalid model errors
+  if (httpStatus === 400 || httpStatus === 401 || httpStatus === 403 || httpStatus === 404) {
+    return {
+      statusCode: httpStatus,
+      retryable: false,
+      fallbackEligible: false,
+      quotaExceeded: false,
+      rawMsg,
+      friendlyMsg: httpStatus === 401 || httpStatus === 403
+        ? 'Gemini API authentication or permission failed. Please verify GEMINI_API_KEY on the server.'
+        : rawMsg,
+    };
+  }
+
+  // 429: Retry only when transient per-minute rate limit, NOT hard daily/billing quota exhaustion
+  if (httpStatus === 429 || statusStr === 'RESOURCE_EXHAUSTED') {
+    const isHardQuota = lowerMsg.includes('billing') || lowerMsg.includes('daily') || (lowerMsg.includes('quota') && !lowerMsg.includes('rate'));
+    const retryAfterSec = headers?.get ? Number(headers.get('retry-after')) : 0;
+    return {
+      statusCode: 429,
+      retryable: !isHardQuota,
+      fallbackEligible: !isHardQuota,
+      quotaExceeded: true,
+      retryAfterMs: retryAfterSec > 0 && retryAfterSec <= 10 ? retryAfterSec * 1000 : 0,
+      rawMsg,
+      friendlyMsg: isHardQuota
+        ? 'Gemini free-tier daily quota has been reached. Please try again later.'
+        : 'Gemini free-tier rate limit reached. Please wait a minute and try again.',
+    };
+  }
+
+  // 503 UNAVAILABLE (high demand) or 5xx transient server errors
+  if (httpStatus === 503 || statusStr === 'UNAVAILABLE' || (httpStatus >= 500 && httpStatus < 600)) {
+    return {
+      statusCode: httpStatus === 503 ? 503 : httpStatus,
+      retryable: true,
+      fallbackEligible: true,
+      quotaExceeded: false,
+      rawMsg,
+      friendlyMsg: 'AI service is temporarily experiencing high demand. Please try again in a moment.',
+    };
+  }
+
+  return {
+    statusCode: httpStatus || 502,
+    retryable: false,
+    fallbackEligible: false,
+    quotaExceeded: false,
+    rawMsg,
+    friendlyMsg: rawMsg,
+  };
+}
+
+function backoffWithJitterMs(attempt, minOverrideMs = 0) {
+  const base = 700 * Math.pow(2, attempt); // 700ms, 1400ms
+  const jitter = Math.floor(Math.random() * 350);
+  return Math.max(minOverrideMs, base + jitter);
+}
+
+async function invokeModelWithRetry({ apiKey, model, input, systemInstruction = '', maxAttempts = MAX_RETRY_ATTEMPTS }) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const bodyPayload = { model, input };
+    if (systemInstruction) {
+      bodyPayload.system_instruction = String(systemInstruction).slice(0, 4000);
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+      const res = await fetch(INTERACTIONS_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        signal: controller.signal,
+        body: JSON.stringify(bodyPayload),
+      });
+      clearTimeout(timeout);
+      const data = await res.json().catch(() => ({}));
+
+      if (res.ok) {
+        const text = extractInteractionText(data);
+        if (text) {
+          return { ok: true, model, text };
+        }
+        lastErr = { statusCode: 502, retryable: true, fallbackEligible: true, rawMsg: 'Empty response from Gemini', friendlyMsg: 'AI returned an empty response.' };
+      } else {
+        lastErr = classifyGeminiError(res.status, data, res.headers);
+        if (!lastErr.retryable) {
+          return { ok: false, ...lastErr };
+        }
+      }
+    } catch (err) {
+      clearTimeout(timeout);
+      lastErr = {
+        statusCode: err?.name === 'AbortError' ? 504 : 502,
+        retryable: true,
+        fallbackEligible: true,
+        rawMsg: err?.message || 'Network error',
+        friendlyMsg: err?.name === 'AbortError' ? 'AI request timed out. Please try again.' : 'Temporary network error reaching AI service.',
+      };
+    }
+
+    if (attempt < maxAttempts - 1) {
+      await new Promise((r) => setTimeout(r, backoffWithJitterMs(attempt, lastErr?.retryAfterMs || 0)));
+    }
+  }
+  return { ok: false, ...(lastErr || { statusCode: 503, fallbackEligible: true, rawMsg: 'All retries failed', friendlyMsg: 'AI service is temporarily unavailable.' }) };
+}
+
 async function callGeminiServer({ prompt, imageBase64 = null, mimeType = 'image/jpeg', systemInstruction = '' }) {
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
@@ -104,77 +228,82 @@ async function callGeminiServer({ prompt, imageBase64 = null, mimeType = 'image/
   const textPrompt = String(prompt || '').slice(0, 20000);
   const input = imageBase64
     ? [
-      { type: 'text', text: textPrompt },
-      {
-        type: 'image',
-        data: String(imageBase64).replace(/^data:[^;]+;base64,/, ''),
-        mime_type: mimeType || 'image/jpeg',
-      },
-    ]
+        { type: 'text', text: textPrompt },
+        {
+          type: 'image',
+          data: String(imageBase64).replace(/^data:[^;]+;base64,/, ''),
+          mime_type: mimeType || 'image/jpeg',
+        },
+      ]
     : textPrompt;
 
-  const bodyPayload = {
+  const primaryRes = await invokeModelWithRetry({
+    apiKey,
     model: GEMINI_MODEL,
     input,
-  };
-  if (systemInstruction) {
-    bodyPayload.system_instruction = String(systemInstruction).slice(0, 4000);
+    systemInstruction,
+    maxAttempts: MAX_RETRY_ATTEMPTS,
+  });
+  if (primaryRes.ok) {
+    return { ok: true, configured: true, model: primaryRes.model, text: primaryRes.text };
   }
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 25000);
-  try {
-    let res = null;
-    let data = {};
-    for (let attempt = 0; attempt < 2; attempt++) {
-      res = await fetch(INTERACTIONS_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        signal: controller.signal,
-        body: JSON.stringify(bodyPayload),
+  if (primaryRes.fallbackEligible && GEMINI_FALLBACK_MODELS.length > 0) {
+    for (const fbModel of GEMINI_FALLBACK_MODELS) {
+      const fbRes = await invokeModelWithRetry({
+        apiKey,
+        model: fbModel,
+        input,
+        systemInstruction,
+        maxAttempts: 2,
       });
-      data = await res.json().catch(() => ({}));
-      if (res.status === 503 && attempt === 0) {
-        await new Promise((r) => setTimeout(r, 1500));
-        continue;
+      if (fbRes.ok) {
+        return { ok: true, configured: true, model: fbRes.model, fallbackUsed: true, text: fbRes.text };
       }
-      break;
+      if (fbRes.statusCode === 401 || fbRes.statusCode === 403) {
+        return { ok: false, configured: true, statusCode: fbRes.statusCode, error: fbRes.friendlyMsg };
+      }
     }
-    clearTimeout(timeout);
-    if (res.status === 429) {
-      return {
-        ok: false,
-        configured: true,
-        statusCode: 429,
-        quotaExceeded: true,
-        error: 'Gemini free-tier quota temporarily reached. Please wait a minute before retrying.',
-      };
-    }
-    if (!res.ok) {
-      return {
-        ok: false,
-        configured: true,
-        statusCode: 502,
-        error: data?.error?.message || `Gemini Interactions API returned HTTP ${res.status}`,
-      };
-    }
-    const text = extractInteractionText(data);
-    if (!text) {
-      return { ok: false, configured: true, statusCode: 502, error: 'Gemini returned an empty response.' };
-    }
-    return { ok: true, configured: true, model: GEMINI_MODEL, text };
-  } catch (err) {
-    clearTimeout(timeout);
-    return {
-      ok: false,
-      configured: true,
-      statusCode: 504,
-      error: err?.name === 'AbortError' ? 'AI request timed out. Please try a shorter prompt.' : (err?.message || 'AI request failed.'),
-    };
   }
+
+  return {
+    ok: false,
+    configured: true,
+    statusCode: primaryRes.statusCode || 503,
+    quotaExceeded: Boolean(primaryRes.quotaExceeded),
+    error: primaryRes.statusCode === 503
+      ? 'AI service is temporarily experiencing high demand across primary and fallback models. Please try again in a minute.'
+      : (primaryRes.friendlyMsg || primaryRes.rawMsg),
+    rawError: primaryRes.rawMsg,
+  };
+}
+
+async function checkGeminiHealth(force = false) {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    return { configured: false, healthy: false, activeModel: null, statusCode: 503, reason: 'GEMINI_API_KEY not configured' };
+  }
+  const now = Date.now();
+  if (!force && _healthCache.result && now - _healthCache.checkedAt < 60000) {
+    return _healthCache.result;
+  }
+  const candidates = [GEMINI_MODEL, ...GEMINI_FALLBACK_MODELS];
+  let lastStatus = 503;
+  let lastReason = 'Unavailable';
+  for (const m of candidates) {
+    const res = await invokeModelWithRetry({ apiKey, model: m, input: 'Reply with OK', maxAttempts: 1 });
+    if (res.ok) {
+      const out = { configured: true, healthy: true, activeModel: m, statusCode: 200, reason: 'Connected' };
+      _healthCache = { checkedAt: now, result: out };
+      return out;
+    }
+    lastStatus = res.statusCode || 503;
+    lastReason = res.friendlyMsg || res.rawMsg || 'Unavailable';
+    if (lastStatus === 401 || lastStatus === 403) break;
+  }
+  const failOut = { configured: true, healthy: false, activeModel: null, statusCode: lastStatus, reason: lastReason };
+  _healthCache = { checkedAt: now, result: failOut };
+  return failOut;
 }
 
 async function computeTextEmbedding(text) {
@@ -371,9 +500,9 @@ async function executeAiTool({ db, session, toolId, input = {}, officialSlots = 
     userId: session.userId,
     role: session.role,
     toolId,
-    model: GEMINI_MODEL,
+    model: gemRes.model || GEMINI_MODEL,
     status: gemRes.ok ? 'success' : (gemRes.quotaExceeded ? 'quota_exceeded' : 'error'),
-    error: gemRes.error || '',
+    error: gemRes.rawError || gemRes.error || '',
     createdAt: new Date().toISOString(),
   });
   if (db.aiUsageLogs.length > 500) db.aiUsageLogs = db.aiUsageLogs.slice(0, 500);
@@ -411,5 +540,6 @@ module.exports = {
   DAILY_QUOTA,
   getGeminiApiKey,
   getDailyUsageCount,
+  checkGeminiHealth,
   executeAiTool,
 };

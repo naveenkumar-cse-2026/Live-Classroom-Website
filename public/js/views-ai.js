@@ -287,8 +287,17 @@ export async function renderAiHubView(container, mode = 'student') {
     const kPill = container.querySelector('#aiKeyPill');
     if (qPill) qPill.textContent = `Usage: ${statusData.usedToday}/${statusData.dailyLimit} today`;
     if (kPill) {
-      kPill.textContent = statusData.geminiConfigured ? 'Gemini 3.8 Connected' : 'GEMINI_API_KEY Not Set';
-      kPill.className = `px-2.5 py-1 rounded-full border font-code text-[11px] font-semibold ${statusData.geminiConfigured ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-amber-50 border-amber-200 text-amber-800'}`;
+      if (!statusData.geminiConfigured) {
+        kPill.textContent = 'GEMINI_API_KEY Not Set';
+        kPill.className = 'px-2.5 py-1 rounded-full border font-code text-[11px] font-semibold bg-amber-50 border-amber-200 text-amber-800';
+      } else if (statusData.geminiHealthy) {
+        kPill.textContent = `Gemini Connected (${statusData.geminiModel || 'gemini-3.8-flash'})`;
+        kPill.className = 'px-2.5 py-1 rounded-full border font-code text-[11px] font-semibold bg-emerald-50 border-emerald-200 text-emerald-700';
+      } else {
+        kPill.textContent = 'Gemini Temporarily Busy';
+        kPill.title = statusData.geminiStatusReason || 'Upstream AI service unavailable';
+        kPill.className = 'px-2.5 py-1 rounded-full border font-code text-[11px] font-semibold bg-amber-50 border-amber-200 text-amber-800';
+      }
     }
     renderToolsGrid();
     renderHistory();
