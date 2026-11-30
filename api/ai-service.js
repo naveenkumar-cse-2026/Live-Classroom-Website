@@ -85,6 +85,22 @@ function extractInteractionText(data) {
   if (typeof data?.output_text === 'string' && data.output_text.trim()) {
     return data.output_text.trim();
   }
+  if (Array.isArray(data?.steps)) {
+    const stepTexts = [];
+    for (const step of data.steps) {
+      if (!step) continue;
+      if (step.type === 'model_output' && Array.isArray(step.content)) {
+        for (const part of step.content) {
+          if (part && (part.type === 'text' || typeof part.text === 'string') && part.text) {
+            stepTexts.push(part.text);
+          }
+        }
+      } else if (typeof step.text === 'string' && step.type !== 'thought') {
+        stepTexts.push(step.text);
+      }
+    }
+    if (stepTexts.length) return stepTexts.join('\n').trim();
+  }
   if (Array.isArray(data?.outputs)) {
     const texts = data.outputs
       .filter((o) => o && (o.type === 'text' || typeof o.text === 'string'))

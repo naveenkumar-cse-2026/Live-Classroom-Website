@@ -73,12 +73,22 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const text =
-      (typeof data?.output_text === 'string' && data.output_text.trim()) ||
-      (Array.isArray(data?.outputs)
-        ? data.outputs.filter((o: Record<string, unknown>) => o && (o.type === 'text' || typeof o.text === 'string')).map((o: Record<string, unknown>) => String(o.text || '')).join('\n').trim()
-        : '') ||
-      '';
+    let text = '';
+    if (typeof data?.output_text === 'string' && data.output_text.trim()) {
+      text = data.output_text.trim();
+    } else if (Array.isArray(data?.steps)) {
+      const parts: string[] = [];
+      for (const s of data.steps) {
+        if (s?.type === 'model_output' && Array.isArray(s.content)) {
+          for (const p of s.content) {
+            if (p?.text) parts.push(String(p.text));
+          }
+        }
+      }
+      text = parts.join('\n').trim();
+    } else if (Array.isArray(data?.outputs)) {
+      text = data.outputs.filter((o: Record<string, unknown>) => o && (o.type === 'text' || typeof o.text === 'string')).map((o: Record<string, unknown>) => String(o.text || '')).join('\n').trim();
+    }
     return new Response(JSON.stringify({ ok: true, model: 'gemini-3.8-flash', text }), {
       status: 200,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },

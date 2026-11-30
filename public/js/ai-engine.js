@@ -28,6 +28,15 @@ async function callGeminiAPI(prompt, imageBase64 = null, mimeType = 'image/jpeg'
   }
   const data = await res.json();
   if (typeof data?.output_text === 'string' && data.output_text.trim()) return data.output_text.trim();
+  if (Array.isArray(data?.steps)) {
+    const parts = [];
+    for (const s of data.steps) {
+      if (s?.type === 'model_output' && Array.isArray(s.content)) {
+        for (const p of s.content) if (p?.text) parts.push(p.text);
+      }
+    }
+    if (parts.length) return parts.join('\n').trim();
+  }
   if (Array.isArray(data?.outputs)) {
     const txt = data.outputs.filter((o) => o && (o.type === 'text' || typeof o.text === 'string')).map((o) => o.text || '').join('\n').trim();
     if (txt) return txt;
