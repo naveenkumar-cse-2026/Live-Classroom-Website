@@ -104,13 +104,13 @@ async function callGeminiServer({ prompt, imageBase64 = null, mimeType = 'image/
   const textPrompt = String(prompt || '').slice(0, 20000);
   const input = imageBase64
     ? [
-        { type: 'text', text: textPrompt },
-        {
-          type: 'image',
-          data: String(imageBase64).replace(/^data:[^;]+;base64,/, ''),
-          mime_type: mimeType || 'image/jpeg',
-        },
-      ]
+      { type: 'text', text: textPrompt },
+      {
+        type: 'image',
+        data: String(imageBase64).replace(/^data:[^;]+;base64,/, ''),
+        mime_type: mimeType || 'image/jpeg',
+      },
+    ]
     : textPrompt;
 
   const bodyPayload = {
@@ -124,17 +124,26 @@ async function callGeminiServer({ prompt, imageBase64 = null, mimeType = 'image/
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25000);
   try {
-    const res = await fetch(INTERACTIONS_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      signal: controller.signal,
-      body: JSON.stringify(bodyPayload),
-    });
+    let res = null;
+    let data = {};
+    for (let attempt = 0; attempt < 2; attempt++) {
+      res = await fetch(INTERACTIONS_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        signal: controller.signal,
+        body: JSON.stringify(bodyPayload),
+      });
+      data = await res.json().catch(() => ({}));
+      if (res.status === 503 && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+      break;
+    }
     clearTimeout(timeout);
-    const data = await res.json().catch(() => ({}));
     if (res.status === 429) {
       return {
         ok: false,
