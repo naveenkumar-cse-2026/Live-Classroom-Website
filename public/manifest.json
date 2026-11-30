@@ -1,0 +1,25 @@
+{
+  "name": "Live AI Classroom PRO",
+  "short_name": "AI Classroom",
+  "description": "AI-powered classroom portal with persistent AI tutor, smart deadline alerts, and real-time notifications.",
+  "start_url": "/#student/home",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#2563EB",
+  "background_color": "#F8FAFC",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%232563EB'/%3E%3Cpath d='M96 42L36 72l60 30 60-30-60-30zm-40 44v34c0 14 18 26 40 26s40-12 40-26V86l-40 20-40-20z' fill='%23FFFFFF'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='104' fill='%232563EB'/%3E%3Cpath d='M256 112L96 192l160 80 160-80-160-80zm-106 118v90c0 38 48 70 106 70s106-32 106-70v-90l-106 54-106-54z' fill='%23FFFFFF'/%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

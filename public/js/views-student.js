@@ -18,6 +18,12 @@ import {
   downloadTextFile,
   downloadDataUrl,
   downloadFromUrl,
+  getDeadlineBadge,
+  getPushStatus,
+  enableWebPushNotifications,
+  disableWebPushNotifications,
+  sendTestWebPush,
+  openNotificationsDrawer,
 } from './ui.js';
 
 let activeCameraStream = null;
@@ -376,28 +382,9 @@ export function renderStudentHome(container) {
   container.querySelector('#studentZoomTtBtn')?.addEventListener('click', openTtFull);
   container.querySelector('#studentTtThumb')?.addEventListener('click', openTtFull);
 
-  // Attach notification bell modal
+  // Attach notification bell drawer (in-app notifications + notices + deadlines)
   container.querySelector('#notifBellBtn')?.addEventListener('click', () => {
-    openModal(`
-      <div class="rounded-2xl bg-white/92 border border-[#4A90E2]/30 overflow-hidden">
-        <div class="px-5 py-4 border-b border-glass-border flex items-center justify-between bg-[#E6F4FF]/60">
-          <h3 class="font-headline text-title-lg text-[#172B4D]">Campus Notices</h3>
-          <button data-close-modal class="text-[#64748B] hover:text-[#172B4D]"><span class="material-symbols-outlined">close</span></button>
-        </div>
-        <div class="p-5 space-y-3 max-h-[65vh] overflow-y-auto">
-          ${notices.length === 0 ? `<p class="text-xs text-[#64748B]/65 text-center py-4">No notices published yet.</p>` : notices.map((n) => `
-            <div class="p-3.5 rounded-xl bg-[#F0F8FF] border border-[#4A90E2]/10 space-y-1">
-              <div class="flex items-center justify-between">
-                <span class="font-code text-[10px] text-neon-purple">${esc(n.category)}</span>
-                <span class="font-code text-[10px] text-[#64748B]/50">${esc(n.timeLabel)}</span>
-              </div>
-              <h4 class="text-sm font-label font-semibold text-[#172B4D]">${esc(n.title)}</h4>
-              <p class="text-xs text-[#64748B]/75">${esc(n.body)}</p>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-    `);
+    openNotificationsDrawer(store.getSession()?.token || '');
   });
 
   // Dynamic Official CSE 1-A Timetable Engine
@@ -1023,7 +1010,9 @@ export function renderAssignmentsNotices(container, queryParams = {}) {
               ` : ''}
 
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                ${assignments.map((a) => a.status === 'Pending' ? `
+                ${assignments.map((a) => {
+                  const dlBadge = getDeadlineBadge(a.dueDate || (/^\d{4}-\d{2}-\d{2}/.test(a.dueLabel || '') ? a.dueLabel : ''), a.dueTime || '23:59');
+                  return a.status === 'Pending' ? `
                   <article class="student-card card-3d p-4 space-y-3">
                     <div class="flex items-start justify-between gap-2">
                       <div>
@@ -1031,7 +1020,10 @@ export function renderAssignmentsNotices(container, queryParams = {}) {
                         <h4 class="font-headline text-base font-bold text-[#1E1B4B] mt-0.5">${esc(a.title)}</h4>
                         <p class="text-xs text-slate-500 mt-0.5">${esc(a.description)}</p>
                       </div>
-                      <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 font-code text-[11px] border border-rose-200 shrink-0">${esc(a.dueLabel)}</span>
+                      <div class="flex flex-col items-end gap-1 shrink-0">
+                        ${dlBadge ? `<span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold border ${dlBadge.tone}">${esc(dlBadge.label)}</span>` : ''}
+                        <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 font-code text-[11px] border border-rose-200">${esc(a.dueLabel)}</span>
+                      </div>
                     </div>
                     <div class="flex items-center gap-2 pt-1">
                       <button type="button" data-upload-asg="${esc(a.id)}" class="btn-3d flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white text-xs font-label font-semibold flex items-center justify-center gap-1.5 shadow-sm">
@@ -1051,8 +1043,32 @@ export function renderAssignmentsNotices(container, queryParams = {}) {
                     </div>
                     ${a.feedback ? `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600"><strong class="text-[#1E1B4B]">Feedback:</strong> ${esc(a.feedback)}</div>` : ''}
                   </article>
-                `).join('')}
+                `; }).join('')}
               </div>
+
+              ${(store.state.exams || []).length > 0 ? `
+                <div class="pt-4 space-y-2.5">
+                  <h3 class="font-headline text-sm font-bold text-[#1E1B4B] flex items-center gap-1.5">
+                    <span class="material-symbols-outlined text-[18px] text-[#7C3AED]">quiz</span>
+                    <span>Upcoming Examinations &amp; Smart Countdowns</span>
+                  </h3>
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    ${(store.state.exams || []).map((ex) => {
+                      const exBadge = getDeadlineBadge(ex.date, ex.time || '09:00');
+                      return `
+                        <div class="student-card p-3.5 flex items-center justify-between gap-3">
+                          <div class="min-w-0">
+                            <p class="font-code text-[10px] text-[#4F46E5] font-semibold">${esc(ex.course || ex.subject || 'Exam')}</p>
+                            <h4 class="font-headline text-sm font-bold text-[#1E1B4B] truncate">${esc(ex.title || ex.subject || 'Examination')}</h4>
+                            <p class="text-[11px] font-code text-slate-500 mt-0.5">${esc(ex.date || '')} ${ex.time ? '• ' + esc(ex.time) : ''}</p>
+                          </div>
+                          ${exBadge ? `<span class="px-2.5 py-1 rounded-full font-code text-[11px] font-semibold border shrink-0 ${exBadge.tone}">${esc(exBadge.label)}</span>` : ''}
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                </div>
+              ` : ''}
             `}
           </div>
 
@@ -1307,6 +1323,28 @@ export function renderStudentProfile(container) {
           </section>
 
           <section class="student-card p-5 space-y-4">
+            <div class="flex items-center justify-between border-b border-indigo-100 pb-2.5">
+              <div>
+                <h3 class="font-headline text-base font-bold text-[#1E1B4B]">Browser &amp; Android Push Notifications</h3>
+                <p class="text-[11px] text-slate-500">Receive real-time exam, assignment &amp; notice alerts even when the browser is closed.</p>
+              </div>
+              <span id="pushStatusPill" class="px-2.5 py-0.5 rounded-full font-code text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">Checking...</span>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button id="enablePushBtn" type="button" class="btn-3d px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-label font-semibold flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[16px]">notifications_active</span>
+                <span>Enable Push Alerts</span>
+              </button>
+              <button id="testPushBtn" type="button" class="btn-3d px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0F172A] text-xs font-label font-semibold">
+                Send Test Push
+              </button>
+              <button id="disablePushBtn" type="button" class="hidden px-3 py-2 rounded-xl border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-label font-semibold">
+                Disable
+              </button>
+            </div>
+          </section>
+
+          <section class="student-card p-5 space-y-4">
             <h3 class="font-headline text-base font-bold text-[#1E1B4B] border-b border-indigo-100 pb-2.5">Update Password</h3>
             <form id="updatePwdForm" class="space-y-3">
               <div class="relative flex items-center">
@@ -1379,8 +1417,44 @@ export function renderStudentProfile(container) {
     window.location.hash = '#auth';
   });
 
-  // SMS Reminder Settings Handlers
+  // SMS & Push Notification Settings Handlers
   const stuToken = store.getSession()?.token || '';
+  async function refreshPushStatusUi() {
+    const pill = container.querySelector('#pushStatusPill');
+    const disBtn = container.querySelector('#disablePushBtn');
+    const enBtn = container.querySelector('#enablePushBtn');
+    if (!pill) return;
+    const st = await getPushStatus();
+    if (!st.supported) {
+      pill.textContent = 'Unsupported Browser';
+      pill.className = 'px-2.5 py-0.5 rounded-full font-code text-[10px] font-semibold bg-slate-100 text-slate-500 border border-slate-200';
+      return;
+    }
+    if (st.subscribed) {
+      pill.textContent = 'Subscribed';
+      pill.className = 'px-2.5 py-0.5 rounded-full font-code text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200';
+      disBtn?.classList.remove('hidden');
+      if (enBtn) enBtn.querySelector('span:last-child').textContent = 'Re-sync Push';
+    } else {
+      pill.textContent = st.permission === 'denied' ? 'Blocked in Browser' : 'Not Subscribed';
+      pill.className = 'px-2.5 py-0.5 rounded-full font-code text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200';
+      disBtn?.classList.add('hidden');
+      if (enBtn) enBtn.querySelector('span:last-child').textContent = 'Enable Push Alerts';
+    }
+  }
+  refreshPushStatusUi();
+
+  container.querySelector('#enablePushBtn')?.addEventListener('click', async () => {
+    await enableWebPushNotifications(stuToken);
+    await refreshPushStatusUi();
+  });
+  container.querySelector('#testPushBtn')?.addEventListener('click', async () => {
+    await sendTestWebPush(stuToken);
+  });
+  container.querySelector('#disablePushBtn')?.addEventListener('click', async () => {
+    await disableWebPushNotifications(stuToken);
+    await refreshPushStatusUi();
+  });
   async function loadSmsHistoryAndStatus() {
     const badge = container.querySelector('#smsGatewayBadge');
     const histEl = container.querySelector('#smsHistoryList');

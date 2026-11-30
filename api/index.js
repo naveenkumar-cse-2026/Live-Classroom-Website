@@ -31,6 +31,11 @@ const {
   checkGeminiHealth,
   executeAiTool,
 } = require('./ai-service');
+const {
+  getVapidConfig,
+  sendWebPushNotification,
+  broadcastPushToDbSubscribers,
+} = require('./push-service');
 
 // Auto-load .env in local development if environment variables are not pre-injected
 if (!process.env.SUPABASE_URL) {
@@ -451,8 +456,11 @@ function getInitialDb() {
     smsLogs: [],
     smsTemplates: getDefaultSmsTemplates(),
     aiConversations: [],
+    aiChatThreads: [],
     aiQuizAttempts: [],
-    aiUsageLogs: []
+    aiUsageLogs: [],
+    pushSubscriptions: [],
+    inAppNotifications: []
   };
 }
 
@@ -720,6 +728,7 @@ function removeSession(token) {
 
 function sanitizeDbForClient(db) {
   const copy = JSON.parse(JSON.stringify(db));
+  delete copy.pushSubscriptions;
   if (Array.isArray(copy.students)) {
     copy.students.forEach((s) => {
       if (s) {
@@ -849,8 +858,8 @@ module.exports = async function handler(req, res) {
     // This prevents Vercel warm-instance serving stale cachedDb to concurrent requests.
     // After saveDb() sets cachedDb, the NEXT request re-reads from Supabase to pick up
     // any changes from other Vercel instances or cold-start restores.
-    if (method === 'GET' && (reqPath === '/api/state' || reqPath === '/api/version')) {
-      cachedDb = null;  // force re-read from Supabase on state/version GETs
+    if (method === 'GET' && (reqPath === '/api/state' || reqPath === '/api/version' || reqPath === '/api/ai/status' || reqPath === '/api/ai/threads' || reqPath === '/api/notifications')) {
+      cachedDb = null;  // force re-read from Supabase on state/version/AI/notification GETs
     }
 
     // Extract authentication token
@@ -890,16 +899,19 @@ module.exports = async function handler(req, res) {
       });
     }
 
-    // 1b. Public Config — GET /api/config (safe public config for Supabase Realtime in browser)
+    // 1b. Public Config — GET /api/config (safe public config for Supabase Realtime & Web Push)
     if (reqPath === '/api/config') {
       if (method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
       const url = process.env.SUPABASE_URL || '';
       const anonKey = process.env.SUPABASE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || '';
+      const vapid = getVapidConfig();
       return sendJson(res, 200, {
         ok: true,
         supabaseUrl: url,
         supabaseAnonKey: anonKey,
-        realtimeEnabled: Boolean(url && anonKey)
+        realtimeEnabled: Boolean(url && anonKey),
+        vapidPublicKey: vapid.configured ? vapid.publicKey : '',
+        pushEnabled: vapid.configured
       });
     }
 
@@ -1725,12 +1737,22 @@ module.exports = async function handler(req, res) {
         officialSlots = mod.OFFICIAL_TIMETABLE_SLOTS || [];
       } catch {}
       const summary = await runSmsScheduler(db, officialSlots);
+      let pushSummary = { sent: 0, failed: 0, expiredRemoved: 0 };
       if (summary.processed > 0) {
+        try {
+          pushSummary = await broadcastPushToDbSubscribers(db, {
+            title: 'Live AI Classroom Reminder',
+            body: `${summary.processed} scheduled class/exam/assignment reminder(s) processed.`,
+            url: '/#student/assignments',
+            targetRole: 'student',
+            tag: 'cron-reminder',
+          });
+        } catch {}
         db.revision = (db.revision || 1) + 1;
         db.updatedAt = new Date().toISOString();
         await saveDb(db);
       }
-      return sendJson(res, 200, { ok: true, ...summary, gateway: getSmsGatewayConfig().provider, configured: getSmsGatewayConfig().configured });
+      return sendJson(res, 200, { ok: true, ...summary, push: pushSummary, gateway: getSmsGatewayConfig().provider, configured: getSmsGatewayConfig().configured });
     }
 
     // 14b. AI Hub Endpoints (25 Free-First Gemini Capabilities)
@@ -1740,6 +1762,7 @@ module.exports = async function handler(req, res) {
       const usedToday = getDailyUsageCount(db, session.userId);
       const dailyLimit = DAILY_QUOTA[session.role] || 40;
       const myConvs = (db.aiConversations || []).filter((c) => c.userId === session.userId).slice(0, 25);
+      const myThreads = (db.aiChatThreads || []).filter((t) => t.userId === session.userId).slice(0, 30);
       const myQuizzes = (db.aiQuizAttempts || []).filter((q) => q.studentId === session.userId).slice(0, 20);
       const health = await checkGeminiHealth();
       return sendJson(res, 200, {
@@ -1753,8 +1776,138 @@ module.exports = async function handler(req, res) {
         dailyLimit,
         tools: roleTools,
         conversations: myConvs,
+        threads: myThreads,
         quizAttempts: myQuizzes,
       });
+    }
+
+    if (reqPath === '/api/ai/threads') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      if (method === 'GET') {
+        const myThreads = (db.aiChatThreads || []).filter((t) => t.userId === session.userId).slice(0, 40);
+        return sendJson(res, 200, { ok: true, threads: myThreads });
+      }
+      if (method === 'DELETE') {
+        const id = String(new URL(req.url || '', 'http://localhost').searchParams.get('id') || body.id || '').trim();
+        db.aiChatThreads = (db.aiChatThreads || []).filter((t) => !(t.id === id && t.userId === session.userId));
+        db.revision = (db.revision || 1) + 1;
+        db.updatedAt = new Date().toISOString();
+        await saveDb(db);
+        return sendJson(res, 200, { ok: true });
+      }
+      return sendJson(res, 405, { ok: false, error: 'Method Not Allowed' });
+    }
+
+    // 14c. Web Push & In-App Notifications
+    if (reqPath === '/api/push/subscribe' && method === 'POST') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      const sub = body.subscription;
+      if (!sub || !sub.endpoint || !sub.keys?.p256dh || !sub.keys?.auth) {
+        return sendJson(res, 400, { ok: false, error: 'Invalid push subscription payload' });
+      }
+      db.pushSubscriptions = Array.isArray(db.pushSubscriptions) ? db.pushSubscriptions : [];
+      db.pushSubscriptions = db.pushSubscriptions.filter((s) => s.endpoint !== sub.endpoint);
+      db.pushSubscriptions.unshift({
+        id: 'push-' + Date.now(),
+        userId: session.userId,
+        role: session.role,
+        endpoint: sub.endpoint,
+        keys: sub.keys,
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 160),
+        createdAt: new Date().toISOString(),
+      });
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true, subscribed: true });
+    }
+
+    if (reqPath === '/api/push/unsubscribe' && method === 'POST') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      const endpoint = String(body.endpoint || '');
+      db.pushSubscriptions = (db.pushSubscriptions || []).filter((s) => !(s.userId === session.userId && (!endpoint || s.endpoint === endpoint)));
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (reqPath === '/api/push/test' && method === 'POST') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      const vapid = getVapidConfig();
+      if (!vapid.configured) {
+        return sendJson(res, 503, { ok: false, error: 'VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY are not configured on Vercel.' });
+      }
+      const resPush = await broadcastPushToDbSubscribers(db, {
+        title: 'Live AI Classroom',
+        body: `Push notifications are active for ${session.name}!`,
+        url: session.role === 'admin' ? '#admin/dashboard' : '#student/home',
+        targetUserId: session.userId,
+      });
+      return sendJson(res, 200, { ok: true, ...resPush });
+    }
+
+    if (reqPath === '/api/notifications' && method === 'GET') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      const stored = (db.inAppNotifications || []).filter((n) => n.userId === session.userId || n.userId === 'ALL');
+      const nowMs = Date.now();
+      const dynamicAlerts = [];
+      (db.exams || []).forEach((ex) => {
+        const ts = Date.parse(`${ex.date}T09:00:00+05:30`);
+        if (!Number.isNaN(ts) && ts > nowMs && ts - nowMs <= 7 * 86400000) {
+          dynamicAlerts.push({
+            id: `dyn-exam-${ex.id}`,
+            title: `Upcoming Exam: ${ex.title}`,
+            body: `${ex.date} at ${ex.time}${ex.venue ? ` • ${ex.venue}` : ''}`,
+            category: 'exam',
+            linkHash: session.role === 'admin' ? '#admin/resources' : '#student/home',
+            isRead: false,
+            createdAt: ex.date,
+          });
+        }
+      });
+      (db.assignments || []).filter((a) => a.status === 'Pending').slice(0, 5).forEach((a) => {
+        dynamicAlerts.push({
+          id: `dyn-asg-${a.id}`,
+          title: `Pending Assignment: ${a.title}`,
+          body: `${a.course} • Due: ${a.dueLabel}`,
+          category: 'assignment',
+          linkHash: session.role === 'admin' ? '#admin/resources' : '#student/assignments',
+          isRead: false,
+          createdAt: a.dueAt || '',
+        });
+      });
+      (db.notices || []).slice(0, 5).forEach((n) => {
+        dynamicAlerts.push({
+          id: `dyn-not-${n.id}`,
+          title: n.title,
+          body: n.body,
+          category: 'notice',
+          linkHash: session.role === 'admin' ? '#admin/resources' : '#student/assignments?tab=notices',
+          isRead: false,
+          createdAt: n.createdAt || '',
+        });
+      });
+      const readSet = new Set((db.notificationReads?.[session.userId]) || []);
+      const combined = [...stored, ...dynamicAlerts].map((item) => ({
+        ...item,
+        isRead: item.isRead || readSet.has(item.id),
+      }));
+      const unreadCount = combined.filter((x) => !x.isRead).length;
+      return sendJson(res, 200, { ok: true, unreadCount, notifications: combined.slice(0, 25) });
+    }
+
+    if (reqPath === '/api/notifications/read' && method === 'POST') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      db.notificationReads = db.notificationReads || {};
+      const existing = new Set(db.notificationReads[session.userId] || []);
+      const ids = Array.isArray(body.ids) ? body.ids : [];
+      ids.forEach((id) => existing.add(String(id)));
+      db.notificationReads[session.userId] = [...existing].slice(-200);
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true });
     }
 
     if (reqPath === '/api/ai/execute' && method === 'POST') {

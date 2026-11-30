@@ -11,6 +11,7 @@ import {
   downloadTextFile,
   downloadDataUrl,
   downloadFromUrl,
+  openNotificationsDrawer,
 } from './ui.js';
 import {
   OFFICIAL_TIMETABLE_META,
@@ -819,22 +820,7 @@ export function renderAdminDashboard(container) {
   });
 
   container.querySelector('#adminActivityBtn').addEventListener('click', () => {
-    openModal(`
-      <div class="rounded-2xl bg-white/92 border border-[#4A90E2]/30 overflow-hidden">
-        <div class="px-5 py-4 border-b border-glass-border flex items-center justify-between bg-[#E6F4FF]/60">
-          <h3 class="font-headline text-title-lg text-[#172B4D]">Real-Time Activity Log</h3>
-          <button data-close-modal class="text-[#64748B] hover:text-[#172B4D]"><span class="material-symbols-outlined">close</span></button>
-        </div>
-        <div class="p-5 space-y-2 max-h-[60vh] overflow-y-auto font-code text-xs">
-          ${activityLog.length === 0 ? `<p class="text-[#64748B]/60">No activity recorded yet.</p>` : activityLog.map((a) => `
-            <div class="p-2.5 rounded-lg bg-[#F0F8FF] border border-[#4A90E2]/10 flex justify-between gap-3">
-              <span class="text-[#172B4D]">${esc(a.text)}</span>
-              <span class="text-[#64748B]/50 shrink-0">${new Date(a.time).toLocaleTimeString()}</span>
-            </div>
-          `).join('')}
-        </div>
-      </div>
-    `);
+    openNotificationsDrawer(store.getAdminSession()?.token || '');
   });
 
   // Fetch and render online student presence (non-blocking)

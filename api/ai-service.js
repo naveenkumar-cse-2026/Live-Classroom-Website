@@ -504,7 +504,18 @@ async function executeAiTool({ db, session, toolId, input = {}, officialSlots = 
     return { ok: true, toolId, text: gemRes.text, sources: top, usedToday: used + 1, dailyLimit: limit };
   }
 
-  const prompt = buildToolPrompt(toolId, input, db, session, officialSlots);
+  db.aiChatThreads = Array.isArray(db.aiChatThreads) ? db.aiChatThreads : [];
+  const requestedConvId = input.conversationId ? String(input.conversationId).trim() : '';
+  let thread = requestedConvId
+    ? db.aiChatThreads.find((t) => t && t.id === requestedConvId && t.userId === session.userId)
+    : null;
+
+  const historyContext = thread && Array.isArray(thread.messages) && thread.messages.length > 0
+    ? '\n\nRecent Conversation Context:\n' + thread.messages.slice(-6).map((m) => `${m.sender === 'user' ? 'User' : 'Assistant'}: ${String(m.text || '').slice(0, 600)}`).join('\n')
+    : '';
+
+  const basePrompt = buildToolPrompt(toolId, input, db, session, officialSlots);
+  const prompt = historyContext ? `${basePrompt}${historyContext}` : basePrompt;
   const gemRes = await callGeminiServer({
     prompt,
     imageBase64: input.imageBase64 || null,
@@ -527,21 +538,49 @@ async function executeAiTool({ db, session, toolId, input = {}, officialSlots = 
     return { ok: false, statusCode: gemRes.statusCode || 502, quotaExceeded: gemRes.quotaExceeded, error: gemRes.error };
   }
 
-  // Save conversation entry
+  const userPromptText = String(input.prompt || input.topic || input.subject || input.title || tool.name).trim();
+  const nowIso = new Date().toISOString();
+  if (!thread) {
+    thread = {
+      id: 'thread-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+      userId: session.userId,
+      role: session.role,
+      toolId,
+      toolName: tool.name,
+      title: userPromptText.slice(0, 64) || tool.name,
+      messages: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    db.aiChatThreads.unshift(thread);
+  }
+  thread.messages.push(
+    { id: 'm-' + Date.now() + '-u', sender: 'user', text: userPromptText, createdAt: nowIso },
+    { id: 'm-' + Date.now() + '-a', sender: 'assistant', text: gemRes.text, model: gemRes.model, createdAt: nowIso }
+  );
+  if (thread.messages.length > 40) thread.messages = thread.messages.slice(-40);
+  thread.updatedAt = nowIso;
+  // Move updated thread to top
+  db.aiChatThreads = [thread, ...db.aiChatThreads.filter((t) => t.id !== thread.id)].slice(0, 120);
+
+  // Save legacy flat entry too for compatibility
   db.aiConversations.unshift({
     id: 'aic-' + Date.now(),
+    threadId: thread.id,
     userId: session.userId,
     role: session.role,
     toolId,
     toolName: tool.name,
-    prompt: String(input.prompt || input.topic || input.subject || input.title || tool.name).slice(0, 140),
+    prompt: userPromptText.slice(0, 140),
     response: gemRes.text,
-    createdAt: new Date().toISOString(),
+    createdAt: nowIso,
   });
   if (db.aiConversations.length > 200) db.aiConversations = db.aiConversations.slice(0, 200);
 
   return {
     ok: true,
+    conversationId: thread.id,
+    thread,
     toolId,
     toolName: tool.name,
     model: gemRes.model,

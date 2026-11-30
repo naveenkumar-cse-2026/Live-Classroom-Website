@@ -391,3 +391,221 @@ export async function downloadFromUrl(url, filename) {
     return true;
   }
 }
+
+// ---------- Smart Deadline Countdown Helper (IST) ----------
+export function getDeadlineBadge(dateStr, timeStr = '23:59') {
+  if (!dateStr) return null;
+  const normalizedTime = /^\d{2}:\d{2}/.test(String(timeStr || '')) ? String(timeStr).slice(0, 5) : '23:59';
+  const target = new Date(`${dateStr}T${normalizedTime}:00+05:30`);
+  if (Number.isNaN(target.getTime())) return null;
+  const diffMs = target.getTime() - Date.now();
+  const diffHours = Math.round(diffMs / 3600000);
+  const diffDays = Math.ceil(diffMs / 86400000);
+
+  if (diffMs < 0) {
+    return { label: 'Overdue', tone: 'bg-red-100 text-red-700 border-red-200', priority: 'urgent' };
+  }
+  if (diffHours <= 24) {
+    const hText = diffHours <= 1 ? 'Due < 1h' : `Due in ${diffHours}h`;
+    return { label: hText, tone: 'bg-amber-100 text-amber-800 border-amber-200', priority: 'high' };
+  }
+  if (diffDays <= 3) {
+    return { label: `Due in ${diffDays}d`, tone: 'bg-blue-100 text-blue-700 border-blue-200', priority: 'soon' };
+  }
+  return { label: `In ${diffDays}d`, tone: 'bg-slate-100 text-slate-600 border-slate-200', priority: 'normal' };
+}
+
+// ---------- Web Push & Android Notification Helpers ----------
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+export async function getPushStatus() {
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  if (!supported) return { supported: false, permission: 'unsupported', subscribed: false };
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    return {
+      supported: true,
+      permission: Notification.permission,
+      subscribed: Boolean(sub),
+      endpoint: sub?.endpoint || '',
+    };
+  } catch {
+    return { supported: true, permission: Notification.permission, subscribed: false };
+  }
+}
+
+export async function enableWebPushNotifications(token) {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    showToast('Push notifications are not supported on this browser.', 'error');
+    return { ok: false, error: 'Unsupported browser' };
+  }
+  const cfgRes = await fetch('/api/config');
+  const cfg = await cfgRes.json().catch(() => ({}));
+  if (!cfg.pushEnabled || !cfg.vapidPublicKey) {
+    showToast('Push server keys (VAPID) are not configured on Vercel yet.', 'warning');
+    return { ok: false, error: 'VAPID not configured' };
+  }
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') {
+    showToast('Notification permission denied in browser settings.', 'warning');
+    return { ok: false, error: 'Permission denied' };
+  }
+  const reg = await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(cfg.vapidPublicKey),
+    });
+  }
+  const res = await fetch('/api/push/subscribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Auth-Token': token || '' },
+    body: JSON.stringify({ subscription: sub.toJSON() }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    showToast(data.error || 'Failed to register push subscription.', 'error');
+    return { ok: false, error: data.error };
+  }
+  showToast('Browser & Android push notifications enabled!', 'success');
+  return { ok: true, subscription: sub };
+}
+
+export async function disableWebPushNotifications(token) {
+  if (!('serviceWorker' in navigator)) return { ok: false };
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  const endpoint = sub?.endpoint || '';
+  if (sub) await sub.unsubscribe().catch(() => {});
+  await fetch('/api/push/unsubscribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Auth-Token': token || '' },
+    body: JSON.stringify({ endpoint }),
+  }).catch(() => {});
+  showToast('Push notifications disabled for this device.', 'info');
+  return { ok: true };
+}
+
+export async function sendTestWebPush(token) {
+  const res = await fetch('/api/push/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Auth-Token': token || '' },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) {
+    showToast(data.error || 'Push test failed.', 'error');
+    return data;
+  }
+  showToast(`Test notification sent (${data.sent || 0} device(s)).`, 'success');
+  return data;
+}
+
+// ---------- In-App Notification Bell & Drawer ----------
+export async function fetchNotifications(token) {
+  if (!token) return { ok: false, unreadCount: 0, notifications: [] };
+  try {
+    const res = await fetch('/api/notifications', {
+      headers: { 'X-Auth-Token': token },
+    });
+    const data = await res.json().catch(() => ({}));
+    return res.ok && data.ok ? data : { ok: false, unreadCount: 0, notifications: [] };
+  } catch {
+    return { ok: false, unreadCount: 0, notifications: [] };
+  }
+}
+
+export async function openNotificationsDrawer(token, onUnreadChange) {
+  const data = await fetchNotifications(token);
+  const items = data.notifications || [];
+
+  const rowsHtml = items.length
+    ? items.map((n) => {
+        const iconMap = {
+          exam: 'quiz',
+          assignment: 'assignment_late',
+          notice: 'campaign',
+          system: 'notifications_active',
+        };
+        const toneMap = {
+          exam: 'bg-purple-50 text-purple-600',
+          assignment: 'bg-amber-50 text-amber-600',
+          notice: 'bg-blue-50 text-blue-600',
+          system: 'bg-emerald-50 text-emerald-600',
+        };
+        const icon = iconMap[n.type] || 'notifications';
+        const tone = toneMap[n.type] || 'bg-slate-100 text-slate-600';
+        return `
+          <div class="p-3.5 rounded-xl border ${n.read ? 'border-slate-100 bg-white' : 'border-blue-200 bg-blue-50/40'} flex items-start gap-3">
+            <div class="w-9 h-9 rounded-lg ${tone} flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[18px]">${icon}</span>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-[13px] font-bold text-[#0F172A] truncate">${esc(n.title || 'Notification')}</p>
+                ${!n.read ? '<span class="w-2 h-2 rounded-full bg-[#2563EB] shrink-0"></span>' : ''}
+              </div>
+              <p class="text-xs text-[#475569] mt-0.5 leading-relaxed">${esc(n.body || '')}</p>
+              <div class="flex items-center justify-between mt-2">
+                <span class="text-[10px] font-mono text-[#94A3B8]">${n.createdAt ? new Date(n.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) : ''}</span>
+                ${n.url ? `<a href="${esc(n.url)}" class="text-[11px] font-semibold text-[#2563EB] hover:underline" data-notif-link>Open</a>` : ''}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('')
+    : '<div class="py-10 text-center text-sm text-[#64748B]">No notifications yet. Exams, assignments, and notices appear here.</div>';
+
+  openModal(`
+    <div class="p-5 sm:p-6">
+      <div class="flex items-center justify-between gap-3 pb-4 border-b border-slate-100">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center">
+            <span class="material-symbols-outlined text-[20px]">notifications</span>
+          </div>
+          <div>
+            <h3 class="font-display font-bold text-base text-[#0F172A]">Notifications</h3>
+            <p class="text-[11px] text-[#64748B]">${data.unreadCount || 0} unread alert(s)</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2">
+          ${items.length ? '<button id="markAllReadBtn" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#0F172A]">Mark all read</button>' : ''}
+          <button id="closeNotifModalBtn" class="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center text-slate-500">
+            <span class="material-symbols-outlined text-[18px]">close</span>
+          </button>
+        </div>
+      </div>
+      <div class="mt-4 space-y-2.5 max-h-[60vh] overflow-y-auto pr-1">
+        ${rowsHtml}
+      </div>
+    </div>
+  `, { maxWidth: 'max-w-lg' });
+
+  document.getElementById('closeNotifModalBtn')?.addEventListener('click', closeModal);
+  document.querySelectorAll('[data-notif-link]').forEach((a) => {
+    a.addEventListener('click', () => closeModal());
+  });
+  document.getElementById('markAllReadBtn')?.addEventListener('click', async () => {
+    const ids = items.map((i) => i.id).filter(Boolean);
+    if (!ids.length) return;
+    await fetch('/api/notifications/read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Auth-Token': token },
+      body: JSON.stringify({ ids }),
+    }).catch(() => {});
+    if (typeof onUnreadChange === 'function') onUnreadChange(0);
+    closeModal();
+    showToast('All notifications marked as read.', 'success');
+  });
+}
