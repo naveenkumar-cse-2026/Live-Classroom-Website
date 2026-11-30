@@ -499,23 +499,28 @@ export async function renderAiHubView(container, mode = 'student') {
     }
 
     const bubblesHtml = messages.map((m, idx) => {
-      if (m.role === 'user') {
+      const msgRole = m.role || m.sender || 'assistant';
+      const msgText = String(m.content ?? m.text ?? '');
+      if (msgRole === 'user') {
         return `
           <div class="flex justify-end gap-2.5">
             <div class="max-w-[85%] sm:max-w-[75%] rounded-2xl rounded-br-sm bg-[#2563EB] text-white px-4 py-3 text-sm leading-relaxed shadow-sm">
-              ${esc(m.content || '')}
+              ${esc(msgText)}
             </div>
             <div class="w-8 h-8 rounded-full bg-slate-900 text-white text-xs font-bold flex items-center justify-center shrink-0 mt-1">${esc(userInitial)}</div>
           </div>
         `;
       }
+      const renderedBody = msgText.trim()
+        ? formatMarkdownHtml(msgText)
+        : '<p class="text-xs text-rose-600 font-medium">No response text was returned for this turn. Click Regenerate to try again.</p>';
       return `
         <div class="flex justify-start gap-2.5">
           <div class="w-8 h-8 rounded-full bg-blue-50 border border-blue-200 text-[#2563EB] flex items-center justify-center shrink-0 mt-1">
             <span class="material-symbols-outlined text-[16px]">smart_toy</span>
           </div>
           <div class="max-w-[88%] sm:max-w-[80%] rounded-2xl rounded-bl-sm bg-white border border-slate-200 px-4 py-3 text-sm text-[#334155] leading-relaxed shadow-sm space-y-2">
-            <div class="prose-sm max-w-none">${formatMarkdownHtml(m.content || '')}</div>
+            <div class="prose-sm max-w-none">${renderedBody}</div>
             <div class="flex items-center gap-3 pt-1.5 border-t border-slate-100 text-[11px] text-slate-400">
               <button type="button" data-copy-msg="${idx}" class="hover:text-[#0F172A] flex items-center gap-1">
                 <span class="material-symbols-outlined text-[13px]">content_copy</span>Copy
@@ -558,7 +563,7 @@ export async function renderAiHubView(container, mode = 'student') {
       btn.addEventListener('click', () => {
         const msg = messages[Number(btn.dataset.copyMsg)];
         if (msg) {
-          navigator.clipboard?.writeText(msg.content || '');
+          navigator.clipboard?.writeText(msg.content ?? msg.text ?? '');
           showToast('Response copied.', 'success');
         }
       });
@@ -567,11 +572,11 @@ export async function renderAiHubView(container, mode = 'student') {
     viewport.querySelectorAll('[data-regen-msg]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = Number(btn.dataset.regenMsg);
-        const prevUser = messages.slice(0, idx).reverse().find((m) => m.role === 'user');
+        const prevUser = messages.slice(0, idx).reverse().find((m) => (m.role || m.sender) === 'user');
         if (prevUser) {
           const inp = container.querySelector('#aiComposerInput');
           if (inp) {
-            inp.value = prevUser.content;
+            inp.value = prevUser.content ?? prevUser.text ?? '';
             submitMessage();
           }
         }
@@ -714,7 +719,7 @@ export async function renderAiHubView(container, mode = 'student') {
     const thread = getActiveThread();
     const msgs = localPendingMessages || thread?.messages || [];
     if (!msgs.length) return showToast('No messages to export yet.', 'info');
-    const md = msgs.map((m) => `### ${m.role === 'user' ? 'You' : 'AI Tutor'}\n\n${m.content}\n`).join('\n---\n\n');
+    const md = msgs.map((m) => `### ${(m.role || m.sender) === 'user' ? 'You' : 'AI Tutor'}\n\n${m.content ?? m.text ?? ''}\n`).join('\n---\n\n');
     downloadTextFile(`${(thread?.title || 'ai-chat').replace(/[^a-z0-9-_]/gi, '_')}.md`, md);
     showToast('Chat exported as Markdown.', 'success');
   });

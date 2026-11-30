@@ -511,7 +511,11 @@ async function executeAiTool({ db, session, toolId, input = {}, officialSlots = 
     : null;
 
   const historyContext = thread && Array.isArray(thread.messages) && thread.messages.length > 0
-    ? '\n\nRecent Conversation Context:\n' + thread.messages.slice(-6).map((m) => `${m.sender === 'user' ? 'User' : 'Assistant'}: ${String(m.text || '').slice(0, 600)}`).join('\n')
+    ? '\n\nRecent Conversation Context:\n' + thread.messages.slice(-6).map((m) => {
+      const role = (m.role || m.sender) === 'user' ? 'User' : 'Assistant';
+      const content = String(m.content ?? m.text ?? '').slice(0, 600);
+      return `${role}: ${content}`;
+    }).join('\n')
     : '';
 
   const basePrompt = buildToolPrompt(toolId, input, db, session, officialSlots);
@@ -534,11 +538,17 @@ async function executeAiTool({ db, session, toolId, input = {}, officialSlots = 
   });
   if (db.aiUsageLogs.length > 500) db.aiUsageLogs = db.aiUsageLogs.slice(0, 500);
 
-  if (!gemRes.ok) {
-    return { ok: false, statusCode: gemRes.statusCode || 502, quotaExceeded: gemRes.quotaExceeded, error: gemRes.error };
+  if (!gemRes.ok || !String(gemRes.text || '').trim()) {
+    return {
+      ok: false,
+      statusCode: gemRes.statusCode || 502,
+      quotaExceeded: gemRes.quotaExceeded,
+      error: gemRes.error || 'Gemini returned an empty response. Please try again.',
+    };
   }
 
   const userPromptText = String(input.prompt || input.topic || input.subject || input.title || tool.name).trim();
+  const assistantText = String(gemRes.text).trim();
   const nowIso = new Date().toISOString();
   if (!thread) {
     thread = {
@@ -555,8 +565,8 @@ async function executeAiTool({ db, session, toolId, input = {}, officialSlots = 
     db.aiChatThreads.unshift(thread);
   }
   thread.messages.push(
-    { id: 'm-' + Date.now() + '-u', sender: 'user', text: userPromptText, createdAt: nowIso },
-    { id: 'm-' + Date.now() + '-a', sender: 'assistant', text: gemRes.text, model: gemRes.model, createdAt: nowIso }
+    { id: 'm-' + Date.now() + '-u', role: 'user', sender: 'user', content: userPromptText, text: userPromptText, createdAt: nowIso },
+    { id: 'm-' + Date.now() + '-a', role: 'assistant', sender: 'assistant', content: assistantText, text: assistantText, model: gemRes.model, createdAt: nowIso }
   );
   if (thread.messages.length > 40) thread.messages = thread.messages.slice(-40);
   thread.updatedAt = nowIso;

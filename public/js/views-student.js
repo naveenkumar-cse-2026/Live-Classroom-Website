@@ -1424,14 +1424,14 @@ export function renderStudentProfile(container) {
     const disBtn = container.querySelector('#disablePushBtn');
     const enBtn = container.querySelector('#enablePushBtn');
     if (!pill) return;
-    const st = await getPushStatus();
+    const st = await getPushStatus(stuToken);
     if (!st.supported) {
       pill.textContent = 'Unsupported Browser';
       pill.className = 'px-2.5 py-0.5 rounded-full font-code text-[10px] font-semibold bg-slate-100 text-slate-500 border border-slate-200';
       return;
     }
     if (st.subscribed) {
-      pill.textContent = 'Subscribed';
+      pill.textContent = `Subscribed (${st.serverDeviceCount || 1} device)`;
       pill.className = 'px-2.5 py-0.5 rounded-full font-code text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200';
       disBtn?.classList.remove('hidden');
       if (enBtn) enBtn.querySelector('span:last-child').textContent = 'Re-sync Push';
@@ -1450,6 +1450,7 @@ export function renderStudentProfile(container) {
   });
   container.querySelector('#testPushBtn')?.addEventListener('click', async () => {
     await sendTestWebPush(stuToken);
+    await refreshPushStatusUi();
   });
   container.querySelector('#disablePushBtn')?.addEventListener('click', async () => {
     await disableWebPushNotifications(stuToken);

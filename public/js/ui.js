@@ -427,20 +427,38 @@ function urlBase64ToUint8Array(base64String) {
   return outputArray;
 }
 
-export async function getPushStatus() {
+export async function getPushStatus(token = '') {
   const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-  if (!supported) return { supported: false, permission: 'unsupported', subscribed: false };
+  if (!supported) return { supported: false, permission: 'unsupported', subscribed: false, serverDeviceCount: 0 };
   try {
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.getSubscription();
+    let serverSubscribed = Boolean(sub);
+    let serverDeviceCount = 0;
+    if (token) {
+      try {
+        const res = await fetch(`/api/push/status?_t=${Date.now()}`, {
+          headers: { 'X-Auth-Token': token },
+          cache: 'no-store',
+        });
+        const st = await res.json().catch(() => ({}));
+        if (res.ok && st.ok) {
+          serverDeviceCount = Number(st.deviceCount || 0);
+          const endpoints = Array.isArray(st.endpoints) ? st.endpoints : [];
+          serverSubscribed = Boolean(sub && endpoints.includes(sub.endpoint));
+        }
+      } catch {}
+    }
     return {
       supported: true,
       permission: Notification.permission,
-      subscribed: Boolean(sub),
+      subscribed: Boolean(sub && serverSubscribed),
+      browserSubscribed: Boolean(sub),
+      serverDeviceCount,
       endpoint: sub?.endpoint || '',
     };
   } catch {
-    return { supported: true, permission: Notification.permission, subscribed: false };
+    return { supported: true, permission: Notification.permission, subscribed: false, serverDeviceCount: 0 };
   }
 }
 
@@ -504,11 +522,11 @@ export async function sendTestWebPush(token) {
     headers: { 'Content-Type': 'application/json', 'X-Auth-Token': token || '' },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.ok) {
-    showToast(data.error || 'Push test failed.', 'error');
+  if (!res.ok || !data.ok || !data.sent) {
+    showToast(data.error || 'No registered devices received the test push.', 'error');
     return data;
   }
-  showToast(`Test notification sent (${data.sent || 0} device(s)).`, 'success');
+  showToast(`Test notification sent to ${data.sent} device(s)!`, 'success');
   return data;
 }
 

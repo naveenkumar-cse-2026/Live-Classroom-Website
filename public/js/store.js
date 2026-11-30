@@ -222,11 +222,14 @@ class RealTimeStore {
 
   async _initSupabaseRealtime() {
     if (typeof window === 'undefined' || (window.location.protocol !== 'http:' && window.location.protocol !== 'https:')) return;
+    if (this._realtimeInitInFlight || this._realtimeSubscribed) return;
+    this._realtimeInitInFlight = true;
 
-    // Clean up previous channel to prevent duplicate subscriptions
-    if (this.realtimeChannel && this.realtimeClient) {
+    // Clean up any previous channel/client to prevent duplicate subscriptions
+    if (this.realtimeClient) {
       try {
-        this.realtimeClient.removeChannel(this.realtimeChannel);
+        if (this.realtimeChannel) await this.realtimeClient.removeChannel(this.realtimeChannel);
+        await this.realtimeClient.removeAllChannels?.();
       } catch {}
       this.realtimeChannel = null;
     }
@@ -243,32 +246,36 @@ class RealTimeStore {
         return;
       }
 
-      this.realtimeClient = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-        global: { headers: { 'x-application-name': 'live-ai-classroom-client' } }
-      });
+      if (!this.realtimeClient) {
+        this.realtimeClient = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+          global: { headers: { 'x-application-name': 'live-ai-classroom-client' } }
+        });
+      }
 
       this.realtimeChannel = this.realtimeClient
         .channel('app_state_realtime_channel')
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'app_state' },
-          async (payload) => {
-            console.log('[Realtime] Received Supabase database event:', payload.eventType);
-            await this._refreshFromServer({ silent: false });
+          async () => {
+            await this._refreshFromServer({ silent: true });
           }
         )
         .subscribe((status, err) => {
           if (status === 'SUBSCRIBED') {
             console.log('[Realtime] Subscribed to Supabase real-time updates ✓');
+            this._realtimeSubscribed = true;
             this.syncMode = 'supabase-realtime';
-            this._notify('Connected to Supabase Real-Time Cloud');
-          } else if (status === 'CHANNEL_ERROR') {
-            console.warn('[Realtime] Channel error:', err);
+          } else if (status === 'CHANNEL_ERROR' || status === 'CLOSED') {
+            this._realtimeSubscribed = false;
+            if (err) console.warn('[Realtime] Channel status:', status, err);
           }
         });
     } catch (e) {
       console.warn('[Realtime] Setup error:', e?.message);
+    } finally {
+      this._realtimeInitInFlight = false;
     }
   }
 

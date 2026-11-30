@@ -61,6 +61,7 @@ async function broadcastPushToDbSubscribers(db, { title, body, url = '#student/h
 
   let sent = 0;
   let failed = 0;
+  let lastError = '';
   const expiredEndpoints = new Set();
 
   for (const sub of targets) {
@@ -71,6 +72,8 @@ async function broadcastPushToDbSubscribers(db, { title, body, url = '#student/h
     if (res.ok) sent++;
     else {
       failed++;
+      lastError = res.error || lastError;
+      console.warn(`[Push] Delivery failed for userId=${sub.userId} expired=${Boolean(res.expired)}: ${res.error}`);
       if (res.expired) expiredEndpoints.add(sub.endpoint);
     }
   }
@@ -79,7 +82,7 @@ async function broadcastPushToDbSubscribers(db, { title, body, url = '#student/h
     db.pushSubscriptions = subs.filter((s) => !expiredEndpoints.has(s.endpoint));
   }
 
-  return { sent, failed, expiredRemoved: expiredEndpoints.size };
+  return { sent, failed, expiredRemoved: expiredEndpoints.size, lastError };
 }
 
 module.exports = {

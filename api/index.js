@@ -855,11 +855,16 @@ module.exports = async function handler(req, res) {
     const method = (req.method || 'GET').toUpperCase();
 
     // Clear per-request so every request reads fresh data from Supabase.
-    // This prevents Vercel warm-instance serving stale cachedDb to concurrent requests.
-    // After saveDb() sets cachedDb, the NEXT request re-reads from Supabase to pick up
-    // any changes from other Vercel instances or cold-start restores.
-    if (method === 'GET' && (reqPath === '/api/state' || reqPath === '/api/version' || reqPath === '/api/ai/status' || reqPath === '/api/ai/threads' || reqPath === '/api/notifications')) {
-      cachedDb = null;  // force re-read from Supabase on state/version/AI/notification GETs
+    // This prevents Vercel warm-instance serving stale cachedDb across Lambdas.
+    if (
+      reqPath === '/api/state' ||
+      reqPath === '/api/version' ||
+      reqPath.startsWith('/api/ai/') ||
+      reqPath.startsWith('/api/push/') ||
+      reqPath.startsWith('/api/sms/') ||
+      reqPath.startsWith('/api/notifications')
+    ) {
+      cachedDb = null;
     }
 
     // Extract authentication token
@@ -1389,6 +1394,17 @@ module.exports = async function handler(req, res) {
         });
       }
 
+      // Preserve server-managed collections so Admin state saves never overwrite them
+      body.pushSubscriptions = Array.isArray(db.pushSubscriptions) ? db.pushSubscriptions : [];
+      body.aiChatThreads = Array.isArray(db.aiChatThreads) ? db.aiChatThreads : [];
+      body.inAppNotifications = Array.isArray(db.inAppNotifications) ? db.inAppNotifications : [];
+      body.notificationReads = db.notificationReads && typeof db.notificationReads === 'object' ? db.notificationReads : {};
+      body.smsLogs = Array.isArray(db.smsLogs) ? db.smsLogs : [];
+      body.personalReminders = Array.isArray(db.personalReminders) ? db.personalReminders : [];
+      body.aiUsageLogs = Array.isArray(db.aiUsageLogs) ? db.aiUsageLogs : [];
+      body.aiConversations = Array.isArray(db.aiConversations) ? db.aiConversations : [];
+      body.aiQuizAttempts = Array.isArray(db.aiQuizAttempts) ? db.aiQuizAttempts : [];
+
       body.revision = (db.revision || 1) + 1;
       body.updatedAt = new Date().toISOString();
       const saveResult = await saveDb(body);
@@ -1799,6 +1815,19 @@ module.exports = async function handler(req, res) {
     }
 
     // 14c. Web Push & In-App Notifications
+    if (reqPath === '/api/push/status' && method === 'GET') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      const vapid = getVapidConfig();
+      const mySubs = (db.pushSubscriptions || []).filter((s) => s && s.userId === session.userId && s.endpoint);
+      return sendJson(res, 200, {
+        ok: true,
+        pushEnabled: vapid.configured,
+        subscribed: mySubs.length > 0,
+        deviceCount: mySubs.length,
+        endpoints: mySubs.map((s) => s.endpoint),
+      });
+    }
+
     if (reqPath === '/api/push/subscribe' && method === 'POST') {
       if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
       const sub = body.subscription;
@@ -1806,7 +1835,7 @@ module.exports = async function handler(req, res) {
         return sendJson(res, 400, { ok: false, error: 'Invalid push subscription payload' });
       }
       db.pushSubscriptions = Array.isArray(db.pushSubscriptions) ? db.pushSubscriptions : [];
-      db.pushSubscriptions = db.pushSubscriptions.filter((s) => s.endpoint !== sub.endpoint);
+      db.pushSubscriptions = db.pushSubscriptions.filter((s) => s && s.endpoint !== sub.endpoint);
       db.pushSubscriptions.unshift({
         id: 'push-' + Date.now(),
         userId: session.userId,
@@ -1818,8 +1847,15 @@ module.exports = async function handler(req, res) {
       });
       db.revision = (db.revision || 1) + 1;
       db.updatedAt = new Date().toISOString();
-      await saveDb(db);
-      return sendJson(res, 200, { ok: true, subscribed: true });
+      const saveResult = await saveDb(db);
+      const hasSupabase = !!(process.env.SUPABASE_URL && (process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY));
+      if (hasSupabase && !saveResult?.saved) {
+        console.error(`[Push] Failed to persist subscription in Supabase for userId=${session.userId}`);
+        return sendJson(res, 500, { ok: false, error: 'Failed to save push subscription to database.' });
+      }
+      const userCount = db.pushSubscriptions.filter((s) => s.userId === session.userId).length;
+      console.log(`[Push] Subscribed userId=${session.userId} role=${session.role} userDevices=${userCount} totalDevices=${db.pushSubscriptions.length}`);
+      return sendJson(res, 200, { ok: true, subscribed: true, deviceCount: userCount });
     }
 
     if (reqPath === '/api/push/unsubscribe' && method === 'POST') {
@@ -1838,12 +1874,34 @@ module.exports = async function handler(req, res) {
       if (!vapid.configured) {
         return sendJson(res, 503, { ok: false, error: 'VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY are not configured on Vercel.' });
       }
+      const userSubs = (db.pushSubscriptions || []).filter((s) => s && s.userId === session.userId && s.endpoint);
+      console.log(`[Push] Test push requested by userId=${session.userId}, matchedDevices=${userSubs.length}, totalInDb=${(db.pushSubscriptions || []).length}`);
+      if (userSubs.length === 0) {
+        return sendJson(res, 404, {
+          ok: false,
+          sent: 0,
+          deviceCount: 0,
+          error: 'No registered push devices found in database for your account. Please click "Enable Push Alerts" first.',
+        });
+      }
       const resPush = await broadcastPushToDbSubscribers(db, {
         title: 'Live AI Classroom',
         body: `Push notifications are active for ${session.name}!`,
         url: session.role === 'admin' ? '#admin/dashboard' : '#student/home',
         targetUserId: session.userId,
       });
+      if (resPush.expiredRemoved > 0) {
+        db.revision = (db.revision || 1) + 1;
+        db.updatedAt = new Date().toISOString();
+        await saveDb(db);
+      }
+      if (resPush.sent === 0) {
+        return sendJson(res, 502, {
+          ok: false,
+          ...resPush,
+          error: resPush.lastError || 'Push delivery failed for all registered devices. Please re-subscribe.',
+        });
+      }
       return sendJson(res, 200, { ok: true, ...resPush });
     }
 
