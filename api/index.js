@@ -23,6 +23,13 @@ const {
   getDefaultSmsTemplates,
   runSmsScheduler,
 } = require('./sms-service');
+const {
+  TOOL_CATALOG,
+  DAILY_QUOTA,
+  getGeminiApiKey,
+  getDailyUsageCount,
+  executeAiTool,
+} = require('./ai-service');
 
 // Auto-load .env in local development if environment variables are not pre-injected
 if (!process.env.SUPABASE_URL) {
@@ -441,7 +448,10 @@ function getInitialDb() {
     exams: [],
     personalReminders: [],
     smsLogs: [],
-    smsTemplates: getDefaultSmsTemplates()
+    smsTemplates: getDefaultSmsTemplates(),
+    aiConversations: [],
+    aiQuizAttempts: [],
+    aiUsageLogs: []
   };
 }
 
@@ -1720,6 +1730,79 @@ module.exports = async function handler(req, res) {
         await saveDb(db);
       }
       return sendJson(res, 200, { ok: true, ...summary, gateway: getSmsGatewayConfig().provider, configured: getSmsGatewayConfig().configured });
+    }
+
+    // 14b. AI Hub Endpoints (25 Free-First Gemini Capabilities)
+    if (reqPath === '/api/ai/status' && method === 'GET') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      const roleTools = TOOL_CATALOG.filter((t) => t.roles.includes(session.role));
+      const usedToday = getDailyUsageCount(db, session.userId);
+      const dailyLimit = DAILY_QUOTA[session.role] || 40;
+      const myConvs = (db.aiConversations || []).filter((c) => c.userId === session.userId).slice(0, 25);
+      const myQuizzes = (db.aiQuizAttempts || []).filter((q) => q.studentId === session.userId).slice(0, 20);
+      return sendJson(res, 200, {
+        ok: true,
+        geminiConfigured: Boolean(getGeminiApiKey()),
+        role: session.role,
+        usedToday,
+        dailyLimit,
+        tools: roleTools,
+        conversations: myConvs,
+        quizAttempts: myQuizzes,
+      });
+    }
+
+    if (reqPath === '/api/ai/execute' && method === 'POST') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      let officialSlots = [];
+      try {
+        const mod = await import('../public/js/official-timetable.js');
+        officialSlots = mod.OFFICIAL_TIMETABLE_SLOTS || [];
+      } catch {}
+      const result = await executeAiTool({
+        db,
+        session,
+        toolId: String(body.toolId || '').trim(),
+        input: body.input || {},
+        officialSlots,
+      });
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, result.ok ? 200 : (result.statusCode || 400), result);
+    }
+
+    if (reqPath === '/api/ai/quiz-attempt' && method === 'POST') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      db.aiQuizAttempts = Array.isArray(db.aiQuizAttempts) ? db.aiQuizAttempts : [];
+      const attempt = {
+        id: 'quiz-' + Date.now(),
+        studentId: session.userId,
+        topic: String(body.topic || 'General').slice(0, 120),
+        difficulty: String(body.difficulty || 'Medium'),
+        score: Number(body.score) || 0,
+        totalQuestions: Number(body.totalQuestions) || 0,
+        createdAt: new Date().toISOString(),
+      };
+      db.aiQuizAttempts.unshift(attempt);
+      if (db.aiQuizAttempts.length > 200) db.aiQuizAttempts = db.aiQuizAttempts.slice(0, 200);
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true, attempt });
+    }
+
+    if (reqPath === '/api/ai/usage' && method === 'GET') {
+      if (!session || session.role !== 'admin') {
+        return sendJson(res, 403, { ok: false, error: 'Administrator authentication required' });
+      }
+      const logs = db.aiUsageLogs || [];
+      return sendJson(res, 200, {
+        ok: true,
+        geminiConfigured: Boolean(getGeminiApiKey()),
+        totalLogs: logs.length,
+        logs: logs.slice(0, 50),
+      });
     }
 
     // 15. Route Not Found

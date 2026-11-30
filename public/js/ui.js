@@ -192,8 +192,9 @@ export function renderStudentBottomNav(activeRoute) {
   return `
     <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[960px] z-50 px-3 pb-2 pointer-events-none">
       <div class="pointer-events-auto max-w-md mx-auto bg-white/95 backdrop-blur-xl border border-indigo-100 rounded-2xl px-3 py-2 shadow-[0_10px_30px_-8px_rgba(79,70,229,0.2)]">
-        <div class="grid grid-cols-4 gap-1 items-center text-center">
+        <div class="grid grid-cols-5 gap-1 items-center text-center">
           ${item('student/home', 'home', 'Home')}
+          ${item('student/ai', 'auto_awesome', 'AI Hub')}
           ${item('student/vault', 'menu_book', 'Vault')}
           ${item('student/assignments', 'campaign', 'Notices')}
           ${item('student/profile', 'person', 'Profile')}
@@ -261,6 +262,8 @@ export function renderAdminSidebar(activeRoute) {
 
           <div class="pt-4 px-2 pb-1 text-[10px] font-code font-semibold uppercase text-slate-400 tracking-wider">Academic Resources</div>
           ${navLink('admin/resources', 'cloud_upload', 'Materials & Notices', resourceCount.toLocaleString())}
+          ${navLink('admin/ai', 'auto_awesome', 'Admin AI Hub')}
+          ${navLink('teacher/ai', 'psychology', 'Teacher AI Hub')}
 
           <div class="pt-4 px-2 pb-1 text-[10px] font-code font-semibold uppercase text-slate-400 tracking-wider">System Settings</div>
           ${navLink('admin/settings', 'tune', 'College Settings')}

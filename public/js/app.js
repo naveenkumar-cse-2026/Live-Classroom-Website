@@ -16,6 +16,7 @@ import {
   renderAdminTimetable,
   renderAdminSettings,
 } from './views-admin.js';
+import { renderAiHubView } from './views-ai.js';
 
 const ROUTES = {
   'auth': renderAuthView,
@@ -30,6 +31,9 @@ const ROUTES = {
   'admin/resources': renderAdminResources,
   'admin/timetable': renderAdminTimetable,
   'admin/settings': renderAdminSettings,
+  'student/ai': (el) => renderAiHubView(el, 'student'),
+  'teacher/ai': (el) => renderAiHubView(el, 'teacher'),
+  'admin/ai': (el) => renderAiHubView(el, 'admin'),
 };
 
 function parseHash() {
@@ -83,7 +87,7 @@ function renderCurrentRoute() {
   if (!appEl) return;
 
   // Strict Admin Route Protection — block unauthorized users & students from Admin Console
-  if (route.startsWith('admin/') && route !== 'admin/login') {
+  if ((route.startsWith('admin/') || route.startsWith('teacher/')) && route !== 'admin/login') {
     if (!store.isAdminAuthenticated()) {
       showToast('Administrator authentication required.', 'warning');
       window.location.hash = '#admin/login';
