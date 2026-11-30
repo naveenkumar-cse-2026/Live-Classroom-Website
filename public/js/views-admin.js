@@ -1718,26 +1718,62 @@ function openMaterialModal(existing = null) {
 
 function openAssignmentModal(existing = null) {
   const isEdit = !!existing;
+  const remCfg = existing?.reminderSettings || { onPublish: true, threeDays: true, oneDay: true, oneHour: true };
+  const defaultDueDate = existing?.dueDate || (existing?.dueAt ? existing.dueAt.slice(0, 10) : '');
+  const defaultDueTime = existing?.dueTime || (existing?.dueAt ? new Date(existing.dueAt).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) : '23:59');
   openModal(`
     <div class="rounded-2xl bg-white/92 border border-[#4A90E2]/30 overflow-hidden shadow-[0_0_50px_rgba(74,144,226,0.15)]">
       <div class="px-6 py-4 border-b border-glass-border flex items-center justify-between bg-[#E6F4FF]/60">
         <h3 class="font-headline text-headline-sm text-[#172B4D]">${isEdit ? 'Edit Assignment' : 'Post New Assignment'}</h3>
         <button type="button" data-close-modal class="text-[#64748B] hover:text-[#172B4D]"><span class="material-symbols-outlined">close</span></button>
       </div>
-      <form id="asgModalForm" class="p-6 space-y-4">
+      <form id="asgModalForm" class="p-6 space-y-3.5 max-h-[80vh] overflow-y-auto">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
             <label class="block text-xs text-[#64748B] mb-1">Course / Subject</label>
-            <input id="asgCourse" type="text" required value="${esc(existing?.course || '')}" placeholder="Enter course name or code" class="w-full px-3 py-2 rounded-md bg-white/80 border border-glass-border text-[#172B4D] text-sm font-code outline-none focus:border-[#4A90E2]" />
+            <input id="asgCourse" type="text" required value="${esc(existing?.course || '')}" placeholder="e.g. Python Programming" class="w-full px-3 py-2 rounded-md bg-white/80 border border-glass-border text-[#172B4D] text-sm font-code outline-none focus:border-[#4A90E2]" />
           </div>
           <div>
-            <label class="block text-xs text-[#64748B] mb-1">Due Date / Deadline Label</label>
-            <input id="asgDue" type="text" required value="${esc(existing?.dueLabel || '')}" placeholder="e.g. Fri 5:00 PM" class="w-full px-3 py-2 rounded-md bg-white/80 border border-glass-border text-[#172B4D] text-sm font-code outline-none focus:border-[#4A90E2]" />
+            <label class="block text-xs text-[#64748B] mb-1">Teacher Name (optional)</label>
+            <input id="asgTeacher" type="text" value="${esc(existing?.teacherName || '')}" placeholder="e.g. Prof. S. Anitha" class="w-full px-3 py-2 rounded-md bg-white/80 border border-glass-border text-[#172B4D] text-sm outline-none focus:border-[#4A90E2]" />
           </div>
         </div>
-        <div>
-          <label class="block text-xs text-[#64748B] mb-1">Exact Deadline (for Automated SMS Reminders, optional)</label>
-          <input id="asgDueAt" type="datetime-local" value="${esc(existing?.dueAt ? existing.dueAt.slice(0, 16) : '')}" class="w-full px-3 py-2 rounded-md bg-white/80 border border-glass-border text-[#172B4D] text-sm font-code outline-none focus:border-[#4A90E2]" />
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs text-[#64748B] mb-1">Category</label>
+            <select id="asgCategory" class="w-full px-3 py-2 rounded-md bg-white/80 border border-glass-border text-[#172B4D] text-sm outline-none focus:border-[#4A90E2]">
+              <option value="Assignment" ${(existing?.category || 'Assignment') === 'Assignment' ? 'selected' : ''}>Assignment</option>
+              <option value="Lab" ${existing?.category === 'Lab' ? 'selected' : ''}>Lab Record</option>
+              <option value="Project" ${existing?.category === 'Project' ? 'selected' : ''}>Project</option>
+              <option value="Quiz" ${existing?.category === 'Quiz' ? 'selected' : ''}>Quiz / Assessment</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-[#64748B] mb-1">Target Class</label>
+            <input id="asgTargetClass" type="text" value="${esc(existing?.targetClass || 'ALL')}" placeholder="ALL or CSE 1-A" class="w-full px-3 py-2 rounded-md bg-white/80 border border-glass-border text-[#172B4D] text-sm font-code outline-none focus:border-[#4A90E2]" />
+          </div>
+          <div>
+            <label class="block text-xs text-[#64748B] mb-1">Priority</label>
+            <select id="asgPriority" class="w-full px-3 py-2 rounded-md bg-white/80 border border-glass-border text-[#172B4D] text-sm outline-none focus:border-[#4A90E2]">
+              <option value="High" ${existing?.priority === 'High' ? 'selected' : ''}>High</option>
+              <option value="Medium" ${(existing?.priority || 'Medium') === 'Medium' ? 'selected' : ''}>Medium</option>
+              <option value="Low" ${existing?.priority === 'Low' ? 'selected' : ''}>Low</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs text-[#64748B] mb-1">Publish Date</label>
+            <input id="asgPublishDate" type="date" value="${esc(existing?.publishDate || new Date().toISOString().slice(0, 10))}" class="w-full px-3 py-2 rounded-md bg-white/80 border border-glass-border text-[#172B4D] text-sm font-code outline-none focus:border-[#4A90E2]" />
+          </div>
+          <div>
+            <label class="block text-xs text-[#64748B] mb-1">Due Date (IST)</label>
+            <input id="asgDueDate" type="date" required value="${esc(defaultDueDate)}" class="w-full px-3 py-2 rounded-md bg-white/80 border border-glass-border text-[#172B4D] text-sm font-code outline-none focus:border-[#4A90E2]" />
+          </div>
+          <div>
+            <label class="block text-xs text-[#64748B] mb-1">Due Time (IST)</label>
+            <input id="asgDueTime" type="time" required value="${esc(defaultDueTime)}" class="w-full px-3 py-2 rounded-md bg-white/80 border border-glass-border text-[#172B4D] text-sm font-code outline-none focus:border-[#4A90E2]" />
+          </div>
         </div>
         <div>
           <label class="block text-xs text-[#64748B] mb-1">Assignment Title</label>
@@ -1746,6 +1782,19 @@ function openAssignmentModal(existing = null) {
         <div>
           <label class="block text-xs text-[#64748B] mb-1">Instructions</label>
           <textarea id="asgDesc" rows="2" required placeholder="Deliverables and instructions..." class="w-full px-3 py-2 rounded-md bg-white/80 border border-glass-border text-[#172B4D] text-sm outline-none focus:border-[#4A90E2]">${esc(existing?.description || '')}</textarea>
+        </div>
+        <div>
+          <label class="block text-xs text-[#64748B] mb-1">Attachment Link (optional)</label>
+          <input id="asgAttachUrl" type="url" value="${esc(existing?.attachmentUrl || '')}" placeholder="https://..." class="w-full px-3 py-2 rounded-md bg-white/80 border border-glass-border text-[#172B4D] text-xs font-code outline-none focus:border-[#4A90E2]" />
+        </div>
+        <div class="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1.5">
+          <span class="block text-[11px] font-semibold text-[#172B4D]">Automated Push &amp; In-App Reminders</span>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-slate-600">
+            <label class="flex items-center gap-1.5"><input id="remOnPub" type="checkbox" ${remCfg.onPublish !== false ? 'checked' : ''} /> On Publish</label>
+            <label class="flex items-center gap-1.5"><input id="rem3d" type="checkbox" ${remCfg.threeDays !== false ? 'checked' : ''} /> 3 Days Before</label>
+            <label class="flex items-center gap-1.5"><input id="rem1d" type="checkbox" ${remCfg.oneDay !== false ? 'checked' : ''} /> 1 Day Before</label>
+            <label class="flex items-center gap-1.5"><input id="rem1h" type="checkbox" ${remCfg.oneHour !== false ? 'checked' : ''} /> 1 Hour Before</label>
+          </div>
         </div>
         <div class="flex justify-end gap-2 pt-3 border-t border-glass-border">
           <button type="button" data-close-modal class="px-4 py-2 rounded-md bg-white/80 text-[#64748B] text-xs">Cancel</button>
@@ -1760,10 +1809,30 @@ function openAssignmentModal(existing = null) {
       const originalText = submitBtn.textContent;
       submitBtn.disabled = true;
       submitBtn.textContent = 'Saving...';
+      const dueDate = host.querySelector('#asgDueDate').value;
+      const dueTime = host.querySelector('#asgDueTime').value || '23:59';
+      const dueAt = dueDate ? new Date(`${dueDate}T${dueTime}:00+05:30`).toISOString() : '';
+      const dueLabel = dueDate
+        ? `${new Date(`${dueDate}T${dueTime}:00+05:30`).toLocaleDateString('en-US', { timeZone: 'Asia/Kolkata', month: 'short', day: 'numeric', year: 'numeric' })} • ${dueTime}`
+        : 'Open';
       const payload = {
         course: host.querySelector('#asgCourse').value.trim().toUpperCase(),
-        dueLabel: host.querySelector('#asgDue').value.trim(),
-        dueAt: host.querySelector('#asgDueAt')?.value ? new Date(host.querySelector('#asgDueAt').value).toISOString() : '',
+        teacherName: host.querySelector('#asgTeacher').value.trim(),
+        category: host.querySelector('#asgCategory').value,
+        targetClass: host.querySelector('#asgTargetClass').value.trim() || 'ALL',
+        publishDate: host.querySelector('#asgPublishDate').value,
+        dueDate,
+        dueTime,
+        dueAt,
+        dueLabel,
+        priority: host.querySelector('#asgPriority').value,
+        attachmentUrl: host.querySelector('#asgAttachUrl').value.trim(),
+        reminderSettings: {
+          onPublish: host.querySelector('#remOnPub').checked,
+          threeDays: host.querySelector('#rem3d').checked,
+          oneDay: host.querySelector('#rem1d').checked,
+          oneHour: host.querySelector('#rem1h').checked,
+        },
         title: host.querySelector('#asgTitle').value.trim(),
         description: host.querySelector('#asgDesc').value.trim(),
       };
@@ -1968,6 +2037,13 @@ export function renderAdminResources(container) {
                     <input id="examDateInp" type="date" required class="glass-input px-2.5 py-2 text-xs font-code" />
                     <input id="examTimeInp" type="text" value="09:30 AM" required placeholder="09:30 AM" class="glass-input px-2.5 py-2 text-xs font-code" />
                     <input id="examVenueInp" type="text" placeholder="Venue / Hall" class="glass-input px-2.5 py-2 text-xs" />
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <input id="examTargetClassInp" type="text" value="ALL" placeholder="Target Class (ALL or CSE 1-A)" class="glass-input px-2.5 py-2 text-xs font-code" />
+                    <select id="examPriorityInp" class="glass-input px-2.5 py-2 text-xs">
+                      <option value="High" selected>High Priority</option>
+                      <option value="Medium">Medium Priority</option>
+                    </select>
                   </div>
                   <button type="submit" class="btn-3d px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-label font-semibold">Add Exam Schedule</button>
                 </form>
@@ -2183,8 +2259,10 @@ export function renderAdminResources(container) {
       date: container.querySelector('#examDateInp').value,
       time: container.querySelector('#examTimeInp').value,
       venue: container.querySelector('#examVenueInp').value,
+      targetClass: container.querySelector('#examTargetClassInp')?.value || 'ALL',
+      priority: container.querySelector('#examPriorityInp')?.value || 'High',
     });
-    showToast('Exam schedule added!', 'success');
+    showToast('Exam schedule added & notification sent!', 'success');
   });
 
   container.querySelectorAll('[data-del-exam]').forEach((btn) => {
@@ -2723,6 +2801,13 @@ export function renderAdminTimetable(container) {
                     <input id="examDateInp" type="date" required class="glass-input px-2.5 py-2 text-xs font-code" />
                     <input id="examTimeInp" type="text" value="09:30 AM" required placeholder="09:30 AM" class="glass-input px-2.5 py-2 text-xs font-code" />
                     <input id="examVenueInp" type="text" placeholder="Venue / Hall" class="glass-input px-2.5 py-2 text-xs" />
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <input id="examTargetClassInp" type="text" value="ALL" placeholder="Target Class (ALL or CSE 1-A)" class="glass-input px-2.5 py-2 text-xs font-code" />
+                    <select id="examPriorityInp" class="glass-input px-2.5 py-2 text-xs">
+                      <option value="High" selected>High Priority</option>
+                      <option value="Medium">Medium Priority</option>
+                    </select>
                   </div>
                   <button type="submit" class="btn-3d px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-label font-semibold">Add Exam Schedule</button>
                 </form>

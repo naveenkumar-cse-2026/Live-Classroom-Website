@@ -393,26 +393,125 @@ export async function downloadFromUrl(url, filename) {
 }
 
 // ---------- Smart Deadline Countdown Helper (IST) ----------
-export function getDeadlineBadge(dateStr, timeStr = '23:59') {
-  if (!dateStr) return null;
-  const normalizedTime = /^\d{2}:\d{2}/.test(String(timeStr || '')) ? String(timeStr).slice(0, 5) : '23:59';
-  const target = new Date(`${dateStr}T${normalizedTime}:00+05:30`);
-  if (Number.isNaN(target.getTime())) return null;
-  const diffMs = target.getTime() - Date.now();
-  const diffHours = Math.round(diffMs / 3600000);
-  const diffDays = Math.ceil(diffMs / 86400000);
+function parseTimeTo24h(timeStr = '23:59') {
+  const raw = String(timeStr || '').trim();
+  const ampmMatch = raw.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (ampmMatch) {
+    let h = Number(ampmMatch[1]);
+    const m = ampmMatch[2];
+    const ap = ampmMatch[3].toUpperCase();
+    if (ap === 'PM' && h < 12) h += 12;
+    if (ap === 'AM' && h === 12) h = 0;
+    return `${String(h).padStart(2, '0')}:${m}`;
+  }
+  if (/^\d{2}:\d{2}/.test(raw)) return raw.slice(0, 5);
+  return '23:59';
+}
 
-  if (diffMs < 0) {
-    return { label: 'Overdue', tone: 'bg-red-100 text-red-700 border-red-200', priority: 'urgent' };
+export function getDeadlineDetails(item = {}, type = 'assignment') {
+  let target = null;
+  if (item.dueAt && !Number.isNaN(Date.parse(item.dueAt))) {
+    target = new Date(item.dueAt);
+  } else {
+    const rawDate = type === 'exam'
+      ? (item.date || '')
+      : (item.dueDate || (/^\d{4}-\d{2}-\d{2}/.test(item.dueLabel || '') ? String(item.dueLabel).slice(0, 10) : ''));
+    if (rawDate) {
+      const time24 = parseTimeTo24h(type === 'exam' ? (item.time || '09:30') : (item.dueTime || '23:59'));
+      const parsed = new Date(`${rawDate}T${time24}:00+05:30`);
+      if (!Number.isNaN(parsed.getTime())) target = parsed;
+    }
   }
-  if (diffHours <= 24) {
-    const hText = diffHours <= 1 ? 'Due < 1h' : `Due in ${diffHours}h`;
-    return { label: hText, tone: 'bg-amber-100 text-amber-800 border-amber-200', priority: 'high' };
+
+  if (!target) {
+    return {
+      hasDate: false,
+      isOverdue: false,
+      isToday: false,
+      remainingText: item.dueLabel || 'Open',
+      statusText: item.status === 'Graded' ? 'Completed' : 'Open',
+      badgeTone: 'bg-slate-100 text-slate-600 border-slate-200',
+      formattedDate: item.dueLabel || 'No date set',
+      formattedTime: '',
+      diffMs: Infinity,
+    };
   }
-  if (diffDays <= 3) {
-    return { label: `Due in ${diffDays}d`, tone: 'bg-blue-100 text-blue-700 border-blue-200', priority: 'soon' };
+
+  const diffMs = target.getTime() - Date.now();
+  const isOverdue = diffMs < 0;
+  const absMs = Math.abs(diffMs);
+  const totalHours = Math.floor(absMs / 3600000);
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  const mins = Math.floor((absMs % 3600000) / 60000);
+
+  const formattedDate = target.toLocaleDateString('en-US', {
+    timeZone: 'Asia/Kolkata',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  const formattedTime = target.toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }) + ' IST';
+
+  const todayIST = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const targetIST = target.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const isToday = !isOverdue && todayIST === targetIST;
+
+  let remainingText = '';
+  if (isOverdue) {
+    remainingText = days > 0 ? `Overdue by ${days}d ${hours}h` : `Overdue by ${hours}h ${mins}m`;
+  } else if (days > 0) {
+    remainingText = `${days} Day${days > 1 ? 's' : ''} ${hours} Hour${hours !== 1 ? 's' : ''}`;
+  } else if (hours > 0) {
+    remainingText = `${hours} Hour${hours !== 1 ? 's' : ''} ${mins} Min${mins !== 1 ? 's' : ''}`;
+  } else {
+    remainingText = `${Math.max(1, mins)} Min${mins !== 1 ? 's' : ''}`;
   }
-  return { label: `In ${diffDays}d`, tone: 'bg-slate-100 text-slate-600 border-slate-200', priority: 'normal' };
+
+  let statusText = 'Upcoming';
+  let badgeTone = 'bg-blue-100 text-blue-700 border-blue-200';
+  if (item.status === 'Graded' || item.status === 'Completed') {
+    statusText = 'Completed';
+    badgeTone = 'bg-emerald-100 text-emerald-700 border-emerald-200';
+  } else if (isOverdue) {
+    statusText = 'Overdue';
+    badgeTone = 'bg-rose-100 text-rose-700 border-rose-200';
+  } else if (isToday || totalHours <= 24) {
+    statusText = isToday ? 'Due Today' : 'Due Soon';
+    badgeTone = 'bg-amber-100 text-amber-800 border-amber-200';
+  }
+
+  return {
+    hasDate: true,
+    targetMs: target.getTime(),
+    diffMs,
+    isOverdue,
+    isToday,
+    days,
+    hours,
+    mins,
+    remainingText,
+    statusText,
+    badgeTone,
+    formattedDate,
+    formattedTime,
+  };
+}
+
+export function getDeadlineBadge(dateStr, timeStr = '23:59') {
+  const details = getDeadlineDetails({ dueDate: dateStr, dueTime: timeStr }, 'assignment');
+  if (!details.hasDate) return null;
+  const label = details.isOverdue
+    ? 'Overdue'
+    : details.days > 0
+      ? `In ${details.days}d ${details.hours}h`
+      : `Due in ${Math.max(1, details.hours)}h`;
+  return { label, tone: details.badgeTone, priority: details.isOverdue ? 'urgent' : 'normal' };
 }
 
 // ---------- Web Push & Android Notification Helpers ----------

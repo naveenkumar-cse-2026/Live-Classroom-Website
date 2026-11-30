@@ -1256,13 +1256,34 @@ class RealTimeStore {
     }, title ? `Deleted notice: ${title}` : '');
   }
 
+  async _publishNotification({ title, body, type = 'notice', url = '#student/assignments', targetClass = 'ALL', sendPush = true }) {
+    const adminToken = this.getAdminSession()?.token;
+    if (!adminToken) return;
+    try {
+      await fetch('/api/notifications/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Token': adminToken },
+        body: JSON.stringify({ title, body, type, url, targetClass, sendPush }),
+      });
+    } catch {}
+  }
+
   async addAssignment(payload) {
     const asg = {
       id: 'asg-' + Date.now(),
       course: (payload.course || 'GENERAL').trim().toUpperCase(),
+      teacherName: (payload.teacherName || '').trim(),
+      category: (payload.category || 'Assignment').trim(),
+      targetClass: (payload.targetClass || 'ALL').trim(),
+      publishDate: (payload.publishDate || new Date().toISOString().slice(0, 10)).trim(),
+      dueDate: (payload.dueDate || '').trim(),
+      dueTime: (payload.dueTime || '23:59').trim(),
+      priority: (payload.priority || 'Medium').trim(),
+      attachmentUrl: (payload.attachmentUrl || '').trim(),
+      reminderSettings: payload.reminderSettings || { onPublish: true, threeDays: true, oneDay: true, oneHour: true },
       title: (payload.title || '').trim(),
       description: (payload.description || '').trim(),
-      dueLabel: (payload.dueLabel || 'Open').trim(),
+      dueLabel: (payload.dueLabel || payload.dueDate || 'Open').trim(),
       dueAt: payload.dueAt || '',
       points: Number(payload.points) || 100,
       status: 'Pending',
@@ -1270,10 +1291,20 @@ class RealTimeStore {
       score: null,
       feedback: '',
       submissionFile: '',
+      createdAt: new Date().toISOString(),
     };
     await this.mutate((s) => {
       s.assignments.unshift(asg);
     }, `Posted assignment: ${asg.title}`);
+    if (asg.reminderSettings?.onPublish !== false) {
+      this._publishNotification({
+        title: `New Assignment: ${asg.title}`,
+        body: `${asg.course} • Due ${asg.dueDate || asg.dueLabel}${asg.dueTime ? ' at ' + asg.dueTime + ' IST' : ''}`,
+        type: 'assignment',
+        url: '#student/assignments',
+        targetClass: asg.targetClass,
+      });
+    }
     return asg;
   }
 
@@ -1281,7 +1312,7 @@ class RealTimeStore {
     await this.mutate((s) => {
       const a = s.assignments.find((x) => x.id === id);
       if (!a) return;
-      Object.assign(a, patch);
+      Object.assign(a, patch, { updatedAt: new Date().toISOString() });
     }, `Updated assignment`);
   }
 
@@ -1304,10 +1335,21 @@ class RealTimeStore {
       date: (payload.date || '').trim(),
       time: (payload.time || '09:30 AM').trim(),
       venue: (payload.venue || '').trim(),
+      targetClass: (payload.targetClass || 'ALL').trim(),
+      priority: (payload.priority || 'High').trim(),
+      reminderSettings: payload.reminderSettings || { onPublish: true, threeDays: true, oneDay: true, oneHour: true },
+      createdAt: new Date().toISOString(),
     };
     await this.mutate((s) => {
       s.exams = [exam, ...(s.exams || [])];
     }, `Scheduled exam: ${exam.title} (${exam.date})`);
+    this._publishNotification({
+      title: `New Exam Scheduled: ${exam.title}`,
+      body: `${exam.courseCode ? exam.courseCode + ' • ' : ''}${exam.date} at ${exam.time}${exam.venue ? ' • ' + exam.venue : ''}`,
+      type: 'exam',
+      url: '#student/home',
+      targetClass: exam.targetClass,
+    });
     return exam;
   }
 

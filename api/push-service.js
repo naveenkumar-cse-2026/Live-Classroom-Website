@@ -5,13 +5,20 @@
  */
 
 let _webpush = null;
-function getWebPushLib() {
+async function getWebPushLib() {
   if (_webpush) return _webpush;
   try {
-    _webpush = require('web-push');
+    const mod = await import('web-push');
+    _webpush = mod.default || mod;
     return _webpush;
-  } catch {
-    return null;
+  } catch (esmErr) {
+    try {
+      _webpush = require('web-push');
+      return _webpush;
+    } catch (cjsErr) {
+      console.error('[Push] Failed to load web-push package:', esmErr?.message || cjsErr?.message);
+      return null;
+    }
   }
 }
 
@@ -28,9 +35,9 @@ function getVapidConfig() {
 }
 
 async function sendWebPushNotification(subscription, payload) {
-  const wp = getWebPushLib();
+  const wp = await getWebPushLib();
   const cfg = getVapidConfig();
-  if (!wp) return { ok: false, error: 'web-push package not installed' };
+  if (!wp) return { ok: false, error: 'web-push package failed to load on server' };
   if (!cfg.configured) {
     return {
       ok: false,

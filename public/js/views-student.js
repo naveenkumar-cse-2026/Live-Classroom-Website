@@ -19,6 +19,7 @@ import {
   downloadDataUrl,
   downloadFromUrl,
   getDeadlineBadge,
+  getDeadlineDetails,
   getPushStatus,
   enableWebPushNotifications,
   disableWebPushNotifications,
@@ -316,6 +317,72 @@ export function renderStudentHome(container) {
               </a>
             </div>
           </section>
+
+          <!-- Smart Academic Deadlines & Exams Dashboard -->
+          ${(() => {
+            const visibleAsgs = (assignments || []).filter((a) => !a.targetClass || a.targetClass === 'ALL' || (student.department && a.targetClass.toLowerCase().includes(student.department.toLowerCase())));
+            const visibleExams = (store.state.exams || []).filter((ex) => !ex.targetClass || ex.targetClass === 'ALL' || (student.department && ex.targetClass.toLowerCase().includes(student.department.toLowerCase())));
+            const pendingList = visibleAsgs.filter((a) => a.status === 'Pending').map((a) => ({ a, dl: getDeadlineDetails(a, 'assignment') }));
+            const overdueCount = pendingList.filter((x) => x.dl.isOverdue).length;
+            const todayCount = pendingList.filter((x) => x.dl.isToday).length;
+            const completedCount = visibleAsgs.filter((a) => a.status !== 'Pending').length;
+            return `
+              <section id="smartDeadlinesDash" class="space-y-3">
+                <div class="flex items-center justify-between">
+                  <h2 class="font-headline text-base font-bold text-[#1E1B4B] flex items-center gap-1.5">
+                    <span class="material-symbols-outlined text-[#4F46E5] text-[20px]">event_upcoming</span>
+                    <span>Smart Academic Deadlines</span>
+                  </h2>
+                  <a href="#student/assignments" class="text-xs font-code text-[#4F46E5] font-semibold hover:underline">View All</a>
+                </div>
+                <div class="grid grid-cols-4 gap-2 text-center">
+                  <div class="student-card p-2.5"><span class="text-[10px] text-slate-500 block">Overdue</span><span class="font-code text-sm font-bold text-rose-600">${overdueCount}</span></div>
+                  <div class="student-card p-2.5"><span class="text-[10px] text-slate-500 block">Today</span><span class="font-code text-sm font-bold text-amber-600">${todayCount}</span></div>
+                  <div class="student-card p-2.5"><span class="text-[10px] text-slate-500 block">Done</span><span class="font-code text-sm font-bold text-emerald-600">${completedCount}</span></div>
+                  <div class="student-card p-2.5"><span class="text-[10px] text-slate-500 block">Exams</span><span class="font-code text-sm font-bold text-[#7C3AED]">${visibleExams.length}</span></div>
+                </div>
+                ${pendingList.length > 0 ? `
+                  <div class="space-y-2.5">
+                    ${pendingList.slice(0, 3).map(({ a, dl }) => `
+                      <div class="student-card card-3d p-3.5 flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                          <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="font-code text-[10px] font-semibold text-[#4F46E5]">${esc(a.course)}</span>
+                            ${a.teacherName ? `<span class="text-[10px] text-slate-400">• ${esc(a.teacherName)}</span>` : ''}
+                          </div>
+                          <h3 class="font-headline text-sm font-bold text-[#1E1B4B] truncate">${esc(a.title)}</h3>
+                          <p class="text-[11px] font-code text-slate-500 mt-0.5">Due: ${esc(dl.formattedDate)} ${dl.formattedTime ? '• ' + esc(dl.formattedTime) : ''}</p>
+                          <p class="text-[11px] font-code font-semibold ${dl.isOverdue ? 'text-rose-600' : 'text-[#2563EB]'} mt-0.5" data-countdown-asg="${esc(a.id)}">Remaining: ${esc(dl.remainingText)}</p>
+                        </div>
+                        <div class="flex flex-col items-end gap-1.5 shrink-0">
+                          <span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold border ${dl.badgeTone}">${esc(dl.statusText)}</span>
+                          <a href="#student/assignments" class="px-2.5 py-1 rounded-lg bg-indigo-50 text-[#4F46E5] text-[11px] font-semibold hover:bg-indigo-100">Open Details</a>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                ` : ''}
+                ${visibleExams.length > 0 ? `
+                  <div class="space-y-2">
+                    <h3 class="font-headline text-xs font-bold uppercase tracking-wider text-slate-500">Upcoming Examinations</h3>
+                    ${visibleExams.slice(0, 3).map((ex) => {
+                      const dl = getDeadlineDetails(ex, 'exam');
+                      return `
+                        <div class="student-card p-3 flex items-center justify-between gap-3">
+                          <div class="min-w-0">
+                            <p class="font-code text-[10px] text-[#7C3AED] font-semibold">${esc(ex.courseCode || 'EXAM')}</p>
+                            <h4 class="font-headline text-sm font-bold text-[#1E1B4B] truncate">${esc(ex.title)}</h4>
+                            <p class="text-[11px] font-code text-slate-500">${esc(dl.formattedDate)} • ${esc(ex.time || '')}${ex.venue ? ' • ' + esc(ex.venue) : ''}</p>
+                          </div>
+                          <span class="px-2.5 py-1 rounded-full font-code text-[10px] font-semibold border shrink-0 ${dl.badgeTone}">${esc(dl.remainingText)}</span>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : ''}
+              </section>
+            `;
+          })()}
 
           <!-- Official Uploaded College Timetable -->
           ${timetableImage ? `
@@ -1011,21 +1078,27 @@ export function renderAssignmentsNotices(container, queryParams = {}) {
 
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 ${assignments.map((a) => {
-                  const dlBadge = getDeadlineBadge(a.dueDate || (/^\d{4}-\d{2}-\d{2}/.test(a.dueLabel || '') ? a.dueLabel : ''), a.dueTime || '23:59');
+                  const dl = getDeadlineDetails(a, 'assignment');
                   return a.status === 'Pending' ? `
                   <article class="student-card card-3d p-4 space-y-3">
                     <div class="flex items-start justify-between gap-2">
-                      <div>
-                        <span class="font-code text-[11px] text-[#4F46E5] font-semibold">${esc(a.course)}</span>
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="font-code text-[11px] text-[#4F46E5] font-semibold">${esc(a.course)}</span>
+                          ${a.priority ? `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-code text-[10px]">${esc(a.priority)}</span>` : ''}
+                        </div>
                         <h4 class="font-headline text-base font-bold text-[#1E1B4B] mt-0.5">${esc(a.title)}</h4>
-                        <p class="text-xs text-slate-500 mt-0.5">${esc(a.description)}</p>
+                        ${a.teacherName ? `<p class="text-[11px] text-slate-500">Faculty: ${esc(a.teacherName)}</p>` : ''}
+                        <p class="text-xs text-slate-500 mt-1">${esc(a.description)}</p>
+                        <div class="mt-2 text-[11px] font-code space-y-0.5">
+                          <div class="text-slate-600">Due Date: ${esc(dl.formattedDate)} ${dl.formattedTime ? '• ' + esc(dl.formattedTime) : ''}</div>
+                          <div class="font-semibold ${dl.isOverdue ? 'text-rose-600' : 'text-[#2563EB]'}">Remaining: ${esc(dl.remainingText)}</div>
+                        </div>
                       </div>
-                      <div class="flex flex-col items-end gap-1 shrink-0">
-                        ${dlBadge ? `<span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold border ${dlBadge.tone}">${esc(dlBadge.label)}</span>` : ''}
-                        <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 font-code text-[11px] border border-rose-200">${esc(a.dueLabel)}</span>
-                      </div>
+                      <span class="px-2.5 py-0.5 rounded-full font-code text-[10px] font-semibold border shrink-0 ${dl.badgeTone}">${esc(dl.statusText)}</span>
                     </div>
                     <div class="flex items-center gap-2 pt-1">
+                      ${a.attachmentUrl ? `<a href="${esc(a.attachmentUrl)}" target="_blank" rel="noopener" class="px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50">Attachment</a>` : ''}
                       <button type="button" data-upload-asg="${esc(a.id)}" class="btn-3d flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white text-xs font-label font-semibold flex items-center justify-center gap-1.5 shadow-sm">
                         <span class="material-symbols-outlined text-[16px]">upload_file</span>
                         <span>Upload Solution</span>
@@ -1045,31 +1118,32 @@ export function renderAssignmentsNotices(container, queryParams = {}) {
                   </article>
                 `; }).join('')}
               </div>
-
-              ${(store.state.exams || []).length > 0 ? `
-                <div class="pt-4 space-y-2.5">
-                  <h3 class="font-headline text-sm font-bold text-[#1E1B4B] flex items-center gap-1.5">
-                    <span class="material-symbols-outlined text-[18px] text-[#7C3AED]">quiz</span>
-                    <span>Upcoming Examinations &amp; Smart Countdowns</span>
-                  </h3>
-                  <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    ${(store.state.exams || []).map((ex) => {
-                      const exBadge = getDeadlineBadge(ex.date, ex.time || '09:00');
-                      return `
-                        <div class="student-card p-3.5 flex items-center justify-between gap-3">
-                          <div class="min-w-0">
-                            <p class="font-code text-[10px] text-[#4F46E5] font-semibold">${esc(ex.course || ex.subject || 'Exam')}</p>
-                            <h4 class="font-headline text-sm font-bold text-[#1E1B4B] truncate">${esc(ex.title || ex.subject || 'Examination')}</h4>
-                            <p class="text-[11px] font-code text-slate-500 mt-0.5">${esc(ex.date || '')} ${ex.time ? '• ' + esc(ex.time) : ''}</p>
-                          </div>
-                          ${exBadge ? `<span class="px-2.5 py-1 rounded-full font-code text-[11px] font-semibold border shrink-0 ${exBadge.tone}">${esc(exBadge.label)}</span>` : ''}
-                        </div>
-                      `;
-                    }).join('')}
-                  </div>
-                </div>
-              ` : ''}
             `}
+
+            ${(store.state.exams || []).length > 0 ? `
+              <div class="pt-4 space-y-2.5">
+                <h3 class="font-headline text-sm font-bold text-[#1E1B4B] flex items-center gap-1.5">
+                  <span class="material-symbols-outlined text-[18px] text-[#7C3AED]">quiz</span>
+                  <span>Upcoming Examinations &amp; Smart Countdowns</span>
+                </h3>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  ${(store.state.exams || []).map((ex) => {
+                    const dl = getDeadlineDetails(ex, 'exam');
+                    return `
+                      <div class="student-card p-3.5 flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                          <p class="font-code text-[10px] text-[#4F46E5] font-semibold">${esc(ex.courseCode || ex.course || ex.subject || 'Exam')}</p>
+                          <h4 class="font-headline text-sm font-bold text-[#1E1B4B] truncate">${esc(ex.title || ex.subject || 'Examination')}</h4>
+                          <p class="text-[11px] font-code text-slate-500 mt-0.5">${esc(dl.formattedDate)} ${ex.time ? '• ' + esc(ex.time) : ''}${ex.venue ? ' • ' + esc(ex.venue) : ''}</p>
+                          <p class="text-[11px] font-code font-semibold ${dl.isOverdue ? 'text-rose-600' : 'text-[#7C3AED]'} mt-0.5">${esc(dl.remainingText)}</p>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-full font-code text-[11px] font-semibold border shrink-0 ${dl.badgeTone}">${esc(dl.statusText)}</span>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            ` : ''}
           </div>
 
           <div id="noticesSection" class="${activeTab === 'notices' ? '' : 'hidden'} space-y-4">

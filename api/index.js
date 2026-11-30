@@ -1753,22 +1753,118 @@ module.exports = async function handler(req, res) {
         officialSlots = mod.OFFICIAL_TIMETABLE_SLOTS || [];
       } catch {}
       const summary = await runSmsScheduler(db, officialSlots);
-      let pushSummary = { sent: 0, failed: 0, expiredRemoved: 0 };
+
+      // Scheduled Deadline Push & In-App Reminders (3 days, 1 day, 1 hour before in IST)
+      db.sentDeadlineReminders = Array.isArray(db.sentDeadlineReminders) ? db.sentDeadlineReminders : [];
+      db.inAppNotifications = Array.isArray(db.inAppNotifications) ? db.inAppNotifications : [];
+      const sentSet = new Set(db.sentDeadlineReminders);
+      const nowMs = Date.now();
+      let deadlineRemindersSent = 0;
+      let pushSentTotal = 0;
+      let pushExpiredTotal = 0;
+
+      const parseDueMs = (item, type) => {
+        if (item.dueAt && !Number.isNaN(Date.parse(item.dueAt))) return Date.parse(item.dueAt);
+        const datePart = type === 'exam' ? item.date : (item.dueDate || '');
+        if (!datePart) return NaN;
+        const rawT = String(type === 'exam' ? (item.time || '09:30') : (item.dueTime || '23:59')).trim();
+        let time24 = '23:59';
+        const m = rawT.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+        if (m) {
+          let h = Number(m[1]);
+          if (m[3].toUpperCase() === 'PM' && h < 12) h += 12;
+          if (m[3].toUpperCase() === 'AM' && h === 12) h = 0;
+          time24 = `${String(h).padStart(2, '0')}:${m[2]}`;
+        } else if (/^\d{2}:\d{2}/.test(rawT)) {
+          time24 = rawT.slice(0, 5);
+        }
+        return Date.parse(`${datePart}T${time24}:00+05:30`);
+      };
+
+      const checkWindows = [
+        { key: '3d', maxMs: 72 * 3600000, minMs: 24 * 3600000, label: '3 days left' },
+        { key: '1d', maxMs: 24 * 3600000, minMs: 1 * 3600000, label: '1 day left' },
+        { key: '1h', maxMs: 1 * 3600000, minMs: 0, label: '1 hour left' },
+      ];
+
+      const reminderTargets = [
+        ...(db.assignments || []).filter((a) => a && a.status === 'Pending' && !a.cancelled).map((a) => ({ type: 'assignment', item: a })),
+        ...(db.exams || []).filter((e) => e && !e.cancelled).map((e) => ({ type: 'exam', item: e })),
+      ];
+
+      for (const { type, item } of reminderTargets) {
+        const dueMs = parseDueMs(item, type);
+        if (Number.isNaN(dueMs) || dueMs <= nowMs) continue;
+        const diffMs = dueMs - nowMs;
+        const remCfg = item.reminderSettings || { threeDays: true, oneDay: true, oneHour: true };
+
+        for (const win of checkWindows) {
+          if (win.key === '3d' && remCfg.threeDays === false) continue;
+          if (win.key === '1d' && remCfg.oneDay === false) continue;
+          if (win.key === '1h' && remCfg.oneHour === false) continue;
+          if (diffMs > win.maxMs || diffMs <= win.minMs) continue;
+
+          const dedupeKey = `${type}:${item.id}:${win.key}:${dueMs}`;
+          if (sentSet.has(dedupeKey)) continue;
+          sentSet.add(dedupeKey);
+          db.sentDeadlineReminders.push(dedupeKey);
+          deadlineRemindersSent++;
+
+          const title = type === 'exam' ? `Exam Reminder (${win.label}): ${item.title}` : `Assignment Deadline (${win.label}): ${item.title}`;
+          const bodyText = type === 'exam'
+            ? `${item.courseCode ? item.courseCode + ' • ' : ''}${item.date} at ${item.time}${item.venue ? ' • ' + item.venue : ''}`
+            : `${item.course || 'Course'} • Due ${item.dueDate || item.dueLabel || ''}`;
+          const linkHash = type === 'exam' ? '#student/home' : '#student/assignments';
+
+          db.inAppNotifications.unshift({
+            id: `rem-${type}-${item.id}-${win.key}-${Date.now()}`,
+            userId: 'ALL',
+            targetClass: item.targetClass || 'ALL',
+            type,
+            title,
+            body: bodyText,
+            url: linkHash,
+            read: false,
+            createdAt: new Date().toISOString(),
+          });
+
+          try {
+            const pRes = await broadcastPushToDbSubscribers(db, {
+              title,
+              body: bodyText,
+              url: `/${linkHash}`,
+              targetRole: 'student',
+              tag: `deadline-${type}-${item.id}-${win.key}`,
+            });
+            pushSentTotal += pRes.sent || 0;
+            pushExpiredTotal += pRes.expiredRemoved || 0;
+          } catch {}
+        }
+      }
+
+      if (db.sentDeadlineReminders.length > 500) db.sentDeadlineReminders = db.sentDeadlineReminders.slice(-500);
+      if (db.inAppNotifications.length > 200) db.inAppNotifications = db.inAppNotifications.slice(0, 200);
+
+      let pushSummary = { sent: pushSentTotal, failed: 0, expiredRemoved: pushExpiredTotal, deadlineRemindersSent };
       if (summary.processed > 0) {
         try {
-          pushSummary = await broadcastPushToDbSubscribers(db, {
+          const smsPush = await broadcastPushToDbSubscribers(db, {
             title: 'Live AI Classroom Reminder',
             body: `${summary.processed} scheduled class/exam/assignment reminder(s) processed.`,
             url: '/#student/assignments',
             targetRole: 'student',
             tag: 'cron-reminder',
           });
+          pushSummary.sent += smsPush.sent || 0;
+          pushSummary.expiredRemoved += smsPush.expiredRemoved || 0;
         } catch {}
+      }
+      if (summary.processed > 0 || deadlineRemindersSent > 0 || pushExpiredTotal > 0) {
         db.revision = (db.revision || 1) + 1;
         db.updatedAt = new Date().toISOString();
         await saveDb(db);
       }
-      return sendJson(res, 200, { ok: true, ...summary, push: pushSummary, gateway: getSmsGatewayConfig().provider, configured: getSmsGatewayConfig().configured });
+      return sendJson(res, 200, { ok: true, ...summary, deadlineRemindersSent, push: pushSummary, gateway: getSmsGatewayConfig().provider, configured: getSmsGatewayConfig().configured });
     }
 
     // 14b. AI Hub Endpoints (25 Free-First Gemini Capabilities)
@@ -1953,6 +2049,50 @@ module.exports = async function handler(req, res) {
       }));
       const unreadCount = combined.filter((x) => !x.isRead).length;
       return sendJson(res, 200, { ok: true, unreadCount, notifications: combined.slice(0, 25) });
+    }
+
+    if (reqPath === '/api/notifications/publish' && method === 'POST') {
+      if (!session || (session.role !== 'admin' && session.role !== 'teacher')) {
+        return sendJson(res, 403, { ok: false, error: 'Administrator or Teacher access required.' });
+      }
+      const title = String(body.title || 'New Classroom Update').slice(0, 140);
+      const msgBody = String(body.body || '').slice(0, 300);
+      const type = String(body.type || 'notice');
+      const url = String(body.url || '#student/assignments');
+      const targetClass = String(body.targetClass || 'ALL');
+      const sendPush = body.sendPush !== false;
+
+      db.inAppNotifications = Array.isArray(db.inAppNotifications) ? db.inAppNotifications : [];
+      const notif = {
+        id: `pub-${type}-${Date.now()}`,
+        userId: 'ALL',
+        targetClass,
+        type,
+        title,
+        body: msgBody,
+        url,
+        read: false,
+        createdAt: new Date().toISOString(),
+      };
+      db.inAppNotifications.unshift(notif);
+      if (db.inAppNotifications.length > 200) db.inAppNotifications = db.inAppNotifications.slice(0, 200);
+
+      let pushResult = { sent: 0, failed: 0, expiredRemoved: 0 };
+      if (sendPush) {
+        try {
+          pushResult = await broadcastPushToDbSubscribers(db, {
+            title,
+            body: msgBody,
+            url: url.startsWith('/') ? url : `/${url}`,
+            targetRole: 'student',
+            tag: `pub-${type}`,
+          });
+        } catch {}
+      }
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true, notification: notif, push: pushResult });
     }
 
     if (reqPath === '/api/notifications/read' && method === 'POST') {
