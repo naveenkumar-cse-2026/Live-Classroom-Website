@@ -16,6 +16,13 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const {
+  normalizeIndianPhone,
+  getSmsGatewayConfig,
+  sendRealSms,
+  getDefaultSmsTemplates,
+  runSmsScheduler,
+} = require('./sms-service');
 
 // Auto-load .env in local development if environment variables are not pre-injected
 if (!process.env.SUPABASE_URL) {
@@ -430,7 +437,11 @@ function getInitialDb() {
     timetable: [],
     timetableImage: null,
     chatMessages: [],
-    activityLog: []
+    activityLog: [],
+    exams: [],
+    personalReminders: [],
+    smsLogs: [],
+    smsTemplates: getDefaultSmsTemplates()
   };
 }
 
@@ -703,6 +714,7 @@ function sanitizeDbForClient(db) {
       if (s) {
         delete s.password;
         delete s._newPassword;
+        delete s._phoneOtp;
       }
     });
   }
@@ -1494,7 +1506,223 @@ module.exports = async function handler(req, res) {
       return sendJson(res, 400, { ok: false, error: 'Unknown student action' });
     }
 
-    // 13. Route Not Found
+    // 14. AI Automated SMS Reminder System Endpoints
+    if (reqPath === '/api/sms/status' && method === 'GET') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      const cfg = getSmsGatewayConfig();
+      return sendJson(res, 200, {
+        ok: true,
+        configured: cfg.configured,
+        provider: cfg.provider,
+        templates: { ...getDefaultSmsTemplates(), ...(db.smsTemplates || {}) },
+      });
+    }
+
+    if (reqPath === '/api/sms/phone/send-otp' && method === 'POST') {
+      if (!session || session.role !== 'student') {
+        return sendJson(res, 403, { ok: false, error: 'Student authentication required' });
+      }
+      const norm = normalizeIndianPhone(body.phone);
+      if (!norm.valid) {
+        return sendJson(res, 400, { ok: false, error: 'Please enter a valid 10-digit Indian mobile number (or +91 format).' });
+      }
+      const stu = (db.students || []).find((s) => s && s.id === session.userId);
+      if (!stu) return sendJson(res, 404, { ok: false, error: 'Student record not found' });
+
+      const otpCode = String(crypto.randomInt(100000, 999999));
+      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      const smsRes = await sendRealSms({
+        to: norm.e164,
+        message: `Live AI Classroom: Your mobile verification OTP is ${otpCode}. Valid for 10 minutes.`,
+      });
+
+      db.smsLogs = Array.isArray(db.smsLogs) ? db.smsLogs : [];
+      db.smsLogs.unshift({
+        id: 'sms-' + crypto.randomUUID(),
+        dedupeKey: `otp:${stu.id}:${Date.now()}`,
+        studentId: stu.id,
+        studentName: stu.name,
+        phone: norm.e164,
+        category: 'otp',
+        message: 'OTP Verification Code (redacted)',
+        provider: smsRes.provider,
+        providerMessageId: smsRes.providerMessageId || '',
+        status: smsRes.status,
+        error: smsRes.error || '',
+        createdAt: new Date().toISOString(),
+      });
+
+      if (!smsRes.ok) {
+        db.revision = (db.revision || 1) + 1;
+        db.updatedAt = new Date().toISOString();
+        await saveDb(db);
+        return sendJson(res, smsRes.configured ? 502 : 503, {
+          ok: false,
+          gatewayConfigured: smsRes.configured,
+          error: smsRes.error || 'Failed to send verification OTP SMS.',
+        });
+      }
+
+      stu.phone = norm.e164;
+      stu.phoneVerified = false;
+      stu._phoneOtp = {
+        hash: crypto.createHmac('sha256', SESSION_SECRET).update(`${stu.id}:${norm.e164}:${otpCode}`).digest('hex'),
+        expiresAt,
+      };
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true, phone: norm.e164, message: 'Verification OTP sent to your mobile number.' });
+    }
+
+    if (reqPath === '/api/sms/phone/verify-otp' && method === 'POST') {
+      if (!session || session.role !== 'student') {
+        return sendJson(res, 403, { ok: false, error: 'Student authentication required' });
+      }
+      const stu = (db.students || []).find((s) => s && s.id === session.userId);
+      if (!stu) return sendJson(res, 404, { ok: false, error: 'Student record not found' });
+
+      const otp = String(body.otp || '').trim();
+      if (!stu._phoneOtp || !stu._phoneOtp.hash || new Date(stu._phoneOtp.expiresAt) <= new Date()) {
+        return sendJson(res, 400, { ok: false, error: 'OTP expired or not requested. Please request a new OTP.' });
+      }
+      const expected = crypto.createHmac('sha256', SESSION_SECRET).update(`${stu.id}:${stu.phone}:${otp}`).digest('hex');
+      if (expected !== stu._phoneOtp.hash) {
+        return sendJson(res, 400, { ok: false, error: 'Invalid OTP code.' });
+      }
+      stu.phoneVerified = true;
+      delete stu._phoneOtp;
+      addActivityLog(db, `Student ${stu.name} verified mobile number`);
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true, phone: stu.phone, phoneVerified: true });
+    }
+
+    if (reqPath === '/api/sms/preferences' && method === 'POST') {
+      if (!session || session.role !== 'student') {
+        return sendJson(res, 403, { ok: false, error: 'Student authentication required' });
+      }
+      const stu = (db.students || []).find((s) => s && s.id === session.userId);
+      if (!stu) return sendJson(res, 404, { ok: false, error: 'Student record not found' });
+
+      if (body.phone !== undefined) {
+        const norm = normalizeIndianPhone(body.phone);
+        if (!norm.valid) {
+          return sendJson(res, 400, { ok: false, error: 'Invalid mobile phone number format.' });
+        }
+        if (norm.e164 !== stu.phone) {
+          stu.phone = norm.e164;
+          stu.phoneVerified = false;
+        }
+      }
+
+      stu.smsSettings = {
+        enabled: Boolean(body.enabled),
+        examEnabled: body.examEnabled !== false,
+        examOffsets: Array.isArray(body.examOffsets) ? body.examOffsets.map(Number).filter((n) => n > 0) : [1440],
+        assignmentEnabled: body.assignmentEnabled !== false,
+        assignmentOffsets: Array.isArray(body.assignmentOffsets) ? body.assignmentOffsets.map(Number).filter((n) => n > 0) : [1440],
+        classEnabled: Boolean(body.classEnabled),
+        classMinutesBefore: Math.max(5, Math.min(180, Number(body.classMinutesBefore) || 15)),
+      };
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true, phone: stu.phone, phoneVerified: Boolean(stu.phoneVerified), smsSettings: stu.smsSettings });
+    }
+
+    if (reqPath === '/api/sms/reminders' && method === 'POST') {
+      if (!session || session.role !== 'student') {
+        return sendJson(res, 403, { ok: false, error: 'Student authentication required' });
+      }
+      const msg = String(body.message || '').trim();
+      const dateStr = String(body.date || '').trim();
+      const timeStr = String(body.time || '').trim();
+      if (!msg || !dateStr || !timeStr) {
+        return sendJson(res, 400, { ok: false, error: 'Date, time, and reminder message are required.' });
+      }
+      const schedIso = `${dateStr}T${timeStr.length === 5 ? timeStr : '09:00'}:00+05:30`;
+      const schedTs = Date.parse(schedIso);
+      if (Number.isNaN(schedTs)) {
+        return sendJson(res, 400, { ok: false, error: 'Invalid date or time format.' });
+      }
+      const item = {
+        id: 'rem-' + Date.now(),
+        studentId: session.userId,
+        message: msg.slice(0, 240),
+        date: dateStr,
+        time: timeStr,
+        scheduledAt: new Date(schedTs).toISOString(),
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      db.personalReminders = [item, ...(db.personalReminders || [])];
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true, reminder: item });
+    }
+
+    if (reqPath === '/api/sms/reminders' && method === 'DELETE') {
+      if (!session || session.role !== 'student') {
+        return sendJson(res, 403, { ok: false, error: 'Student authentication required' });
+      }
+      const remId = String(new URL(req.url || '', 'http://localhost').searchParams.get('id') || body.id || '').trim();
+      db.personalReminders = (db.personalReminders || []).filter((r) => !(r.id === remId && r.studentId === session.userId));
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (reqPath === '/api/sms/history' && method === 'GET') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      const cfg = getSmsGatewayConfig();
+      if (session.role === 'admin') {
+        return sendJson(res, 200, {
+          ok: true,
+          gatewayConfigured: cfg.configured,
+          provider: cfg.provider,
+          logs: db.smsLogs || [],
+          exams: db.exams || [],
+          templates: { ...getDefaultSmsTemplates(), ...(db.smsTemplates || {}) },
+        });
+      }
+      const myLogs = (db.smsLogs || []).filter((l) => l.studentId === session.userId);
+      const myReminders = (db.personalReminders || []).filter((r) => r.studentId === session.userId);
+      return sendJson(res, 200, {
+        ok: true,
+        gatewayConfigured: cfg.configured,
+        provider: cfg.provider,
+        logs: myLogs,
+        personalReminders: myReminders,
+      });
+    }
+
+    if ((reqPath === '/api/sms/run-now' && method === 'POST') || (reqPath === '/api/sms/cron' && method === 'GET')) {
+      const cronSecret = process.env.CRON_SECRET || '';
+      const isVercelCron = req.headers['x-vercel-cron'] === '1';
+      const hasCronAuth = cronSecret && token === cronSecret;
+      const isAdmin = session && session.role === 'admin';
+      if (!isVercelCron && !hasCronAuth && !isAdmin) {
+        return sendJson(res, 403, { ok: false, error: 'Authorized cron or administrator access required.' });
+      }
+      let officialSlots = [];
+      try {
+        const mod = await import('../public/js/official-timetable.js');
+        officialSlots = mod.OFFICIAL_TIMETABLE_SLOTS || [];
+      } catch {}
+      const summary = await runSmsScheduler(db, officialSlots);
+      if (summary.processed > 0) {
+        db.revision = (db.revision || 1) + 1;
+        db.updatedAt = new Date().toISOString();
+        await saveDb(db);
+      }
+      return sendJson(res, 200, { ok: true, ...summary, gateway: getSmsGatewayConfig().provider, configured: getSmsGatewayConfig().configured });
+    }
+
+    // 15. Route Not Found
     return sendJson(res, 404, { ok: false, error: `API endpoint not found: ${method} ${reqPath}` });
 
   } catch (err) {

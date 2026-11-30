@@ -6,6 +6,12 @@
       "destination": "/api"
     }
   ],
+  "crons": [
+    {
+      "path": "/api/sms/cron",
+      "schedule": "0 * * * *"
+    }
+  ],
   "headers": [
     {
       "source": "/api/(.*)",

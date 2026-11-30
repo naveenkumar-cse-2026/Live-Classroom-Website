@@ -1256,6 +1256,7 @@ class RealTimeStore {
       title: (payload.title || '').trim(),
       description: (payload.description || '').trim(),
       dueLabel: (payload.dueLabel || 'Open').trim(),
+      dueAt: payload.dueAt || '',
       points: Number(payload.points) || 100,
       status: 'Pending',
       aiPrecheck: true,
@@ -1286,6 +1287,40 @@ class RealTimeStore {
         s.assignments.splice(idx, 1);
       }
     }, title ? `Deleted assignment: ${title}` : '');
+  }
+
+  async addExam(payload) {
+    const exam = {
+      id: 'exam-' + Date.now(),
+      title: (payload.title || '').trim(),
+      courseCode: (payload.courseCode || '').trim().toUpperCase(),
+      date: (payload.date || '').trim(),
+      time: (payload.time || '09:30 AM').trim(),
+      venue: (payload.venue || '').trim(),
+    };
+    await this.mutate((s) => {
+      s.exams = [exam, ...(s.exams || [])];
+    }, `Scheduled exam: ${exam.title} (${exam.date})`);
+    return exam;
+  }
+
+  async deleteExam(id) {
+    let title = '';
+    await this.mutate((s) => {
+      const list = s.exams || [];
+      const idx = list.findIndex((x) => x.id === id);
+      if (idx >= 0) {
+        title = list[idx].title;
+        list.splice(idx, 1);
+      }
+      s.exams = list;
+    }, title ? `Deleted exam schedule: ${title}` : '');
+  }
+
+  async updateSmsTemplates(templates) {
+    await this.mutate((s) => {
+      s.smsTemplates = { ...(s.smsTemplates || {}), ...templates };
+    }, 'Updated SMS reminder templates');
   }
 
   async submitAssignment(id, { fileName, score, feedback }) {
