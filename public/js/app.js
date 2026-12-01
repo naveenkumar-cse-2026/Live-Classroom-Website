@@ -94,9 +94,16 @@ function renderCurrentRoute() {
   if (!appEl) return;
 
   // Strict Admin / Staff Route Protection — block unauthorized users & students
-  if ((route.startsWith('admin/') || route.startsWith('teacher/') || route.startsWith('staff/')) && route !== 'admin/login') {
+  if (route.startsWith('admin/') && route !== 'admin/login') {
     if (!store.isAdminAuthenticated()) {
       showToast('Administrator authentication required.', 'warning');
+      window.location.hash = '#admin/login';
+      return;
+    }
+  }
+  if (route.startsWith('staff/') || route.startsWith('teacher/')) {
+    if (!store.isStaffAuthenticated()) {
+      showToast('Staff or Administrator authentication required.', 'warning');
       window.location.hash = '#admin/login';
       return;
     }

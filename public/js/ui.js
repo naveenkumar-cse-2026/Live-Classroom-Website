@@ -206,11 +206,15 @@ export function renderStudentBottomNav(activeRoute) {
 
 export function renderAdminSidebar(activeRoute) {
   const s = store.state;
+  const sess = store.getAdminSession();
+  const isStaffOnly = sess?.role === 'teacher';
   const studentCount = s.students.length;
   const teacherCount = s.teachers.length;
   const resourceCount = s.materials.length + s.notices.length + s.assignments.length;
   const timetableCount = s.timetable.length + s.events.length + (s.timetableImage ? 1 : 0);
-  const adminProfile = s.settings.adminProfile || { name: 'Administrator', designation: 'System Administrator', initials: 'AD' };
+  const adminProfile = isStaffOnly
+    ? { name: sess?.name || 'Faculty Staff', designation: sess?.designation || 'Faculty', initials: (sess?.name || 'ST').slice(0, 2).toUpperCase() }
+    : (s.settings.adminProfile || { name: 'Administrator', designation: 'System Administrator', initials: 'AD' });
 
   const navLink = (route, icon, label, badge = null) => {
     const active = activeRoute === route;
@@ -254,20 +258,26 @@ export function renderAdminSidebar(activeRoute) {
         </div>
 
         <nav class="space-y-1">
-          <div class="px-2 pb-1 text-[10px] font-code font-semibold uppercase text-slate-400 tracking-wider">Main Management</div>
-          ${navLink('admin/dashboard', 'dashboard', 'Overview')}
-          ${navLink('admin/analytics', 'monitoring', 'Academic Analytics')}
-          ${navLink('admin/students', 'group', 'Manage Students', studentCount.toLocaleString())}
-          ${navLink('admin/teachers', 'co_present', 'Manage Teachers', teacherCount.toLocaleString())}
-          ${navLink('admin/timetable', 'calendar_month', 'Timetable & Events', timetableCount.toLocaleString())}
+          ${isStaffOnly ? `
+            <div class="px-2 pb-1 text-[10px] font-code font-semibold uppercase text-slate-400 tracking-wider">Staff Portal</div>
+            ${navLink('staff/dashboard', 'monitoring', 'Staff Academic Portal')}
+            ${navLink('teacher/ai', 'psychology', 'Teacher AI Hub')}
+          ` : `
+            <div class="px-2 pb-1 text-[10px] font-code font-semibold uppercase text-slate-400 tracking-wider">Main Management</div>
+            ${navLink('admin/dashboard', 'dashboard', 'Overview')}
+            ${navLink('admin/analytics', 'monitoring', 'Academic Analytics')}
+            ${navLink('admin/students', 'group', 'Manage Students', studentCount.toLocaleString())}
+            ${navLink('admin/teachers', 'co_present', 'Manage Teachers', teacherCount.toLocaleString())}
+            ${navLink('admin/timetable', 'calendar_month', 'Timetable & Events', timetableCount.toLocaleString())}
 
-          <div class="pt-4 px-2 pb-1 text-[10px] font-code font-semibold uppercase text-slate-400 tracking-wider">Academic Resources</div>
-          ${navLink('admin/resources', 'cloud_upload', 'Materials & Notices', resourceCount.toLocaleString())}
-          ${navLink('admin/ai', 'auto_awesome', 'Admin AI Hub')}
-          ${navLink('teacher/ai', 'psychology', 'Teacher AI Hub')}
+            <div class="pt-4 px-2 pb-1 text-[10px] font-code font-semibold uppercase text-slate-400 tracking-wider">Academic Resources</div>
+            ${navLink('admin/resources', 'cloud_upload', 'Materials & Notices', resourceCount.toLocaleString())}
+            ${navLink('admin/ai', 'auto_awesome', 'Admin AI Hub')}
+            ${navLink('teacher/ai', 'psychology', 'Teacher AI Hub')}
 
-          <div class="pt-4 px-2 pb-1 text-[10px] font-code font-semibold uppercase text-slate-400 tracking-wider">System Settings</div>
-          ${navLink('admin/settings', 'tune', 'College Settings')}
+            <div class="pt-4 px-2 pb-1 text-[10px] font-code font-semibold uppercase text-slate-400 tracking-wider">System Settings</div>
+            ${navLink('admin/settings', 'tune', 'College Settings')}
+          `}
         </nav>
       </div>
 

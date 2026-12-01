@@ -704,6 +704,11 @@ class RealTimeStore {
     return Boolean(sess?.token && sess?.role === 'admin');
   }
 
+  isStaffAuthenticated() {
+    const sess = this.getAdminSession();
+    return Boolean(sess?.token && (sess?.role === 'admin' || sess?.role === 'teacher'));
+  }
+
   /* ================= BACKEND AUTHENTICATION API ================= */
   async loginAdmin(name, password) {
     const protoErr = this._ensureHttpProtocol();

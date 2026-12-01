@@ -1346,6 +1346,9 @@ export function renderAdminTeachers(container) {
                                 <span class="material-symbols-outlined text-[14px]">videocam</span>
                                 <span>${isLive ? 'End Live' : 'Start Live'}</span>
                               </button>
+                              <button type="button" data-staff-creds="${esc(t.id)}" class="btn-3d p-1.5 rounded-md hover:bg-blue-50 text-[#2563EB]" title="Set Staff Portal Password & Classes">
+                                <span class="material-symbols-outlined text-[17px]">key</span>
+                              </button>
                               <button type="button" data-edit-tea="${esc(t.id)}" class="btn-3d p-1.5 rounded-md hover:bg-slate-100 text-slate-500 hover:text-[#0F172A]" title="Edit Teacher">
                                 <span class="material-symbols-outlined text-[17px]">edit</span>
                               </button>
@@ -1527,6 +1530,55 @@ export function renderAdminTeachers(container) {
     btn.addEventListener('click', async () => {
       await store.toggleTeacherLive(btn.dataset.toggleTea);
       showToast('Faculty live status updated!', 'purple');
+    });
+  });
+
+  container.querySelectorAll('[data-staff-creds]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = teachers.find((x) => x.id === btn.dataset.staffCreds);
+      if (!target) return;
+      openModal(`
+        <div class="p-6 space-y-4">
+          <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div>
+              <h3 class="font-headline font-bold text-base text-[#0F172A]">Staff Portal Access</h3>
+              <p class="text-xs text-slate-500">${esc(target.name)} (${esc(target.email || target.staffId)})</p>
+            </div>
+            <button type="button" data-close-modal class="text-slate-400 hover:text-[#0F172A]"><span class="material-symbols-outlined">close</span></button>
+          </div>
+          <form id="staffCredsForm" class="space-y-3 text-xs">
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Assigned Classes / Departments (comma-separated, or ALL)</label>
+              <input id="staffClassesInp" type="text" value="${esc((target.assignedClasses || (target.department ? [target.department] : [])).join(', '))}" placeholder="e.g. CSE 1-A, CSE" class="glass-input w-full px-3 py-2 font-code" />
+            </div>
+            <div>
+              <label class="block text-slate-600 font-semibold mb-1">Set Staff Portal Password (min 6 chars)</label>
+              <input id="staffPwdInp" type="password" required minlength="6" placeholder="Enter new staff password" class="glass-input w-full px-3 py-2 font-code" />
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+              <button type="button" data-close-modal class="px-4 py-2 rounded-lg border border-slate-200 text-slate-600">Cancel</button>
+              <button type="submit" class="px-4 py-2 rounded-lg bg-[#2563EB] text-white font-semibold">Save Staff Access</button>
+            </div>
+          </form>
+        </div>
+      `, { maxWidth: 'max-w-md' }, (host) => {
+        host.querySelector('#staffCredsForm').addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const token = store.getAdminSession()?.token || '';
+          const classes = host.querySelector('#staffClassesInp').value.split(',').map((s) => s.trim()).filter(Boolean);
+          const pwd = host.querySelector('#staffPwdInp').value;
+          const res = await fetch('/api/admin/staff/set-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Auth-Token': token },
+            body: JSON.stringify({ teacherId: target.id, password: pwd, assignedClasses: classes }),
+          });
+          const d = await res.json().catch(() => ({}));
+          if (!res.ok || !d.ok) return showToast(d.error || 'Failed to save staff credentials.', 'error');
+          showToast(`Staff Portal access updated for ${target.name}!`, 'success');
+          closeModal();
+          await store._refreshFromServer({ silent: true });
+        });
+      });
     });
   });
 
