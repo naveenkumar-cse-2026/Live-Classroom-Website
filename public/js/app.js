@@ -17,6 +17,10 @@ import {
   renderAdminSettings,
 } from './views-admin.js';
 import { renderAiHubView } from './views-ai.js';
+import {
+  renderAdminAcademicAnalytics,
+  renderStudentPersonalAnalytics,
+} from './views-academic.js';
 
 const ROUTES = {
   'auth': renderAuthView,
@@ -24,8 +28,11 @@ const ROUTES = {
   'student/home': renderStudentHome,
   'student/vault': renderStudyVault,
   'student/assignments': renderAssignmentsNotices,
+  'student/analytics': renderStudentPersonalAnalytics,
   'student/profile': renderStudentProfile,
   'admin/dashboard': renderAdminDashboard,
+  'admin/analytics': (el) => renderAdminAcademicAnalytics(el, 'admin'),
+  'staff/dashboard': (el) => renderAdminAcademicAnalytics(el, 'staff'),
   'admin/students': renderAdminStudents,
   'admin/teachers': renderAdminTeachers,
   'admin/resources': renderAdminResources,
@@ -86,8 +93,8 @@ function renderCurrentRoute() {
   const appEl = document.getElementById('app');
   if (!appEl) return;
 
-  // Strict Admin Route Protection — block unauthorized users & students from Admin Console
-  if ((route.startsWith('admin/') || route.startsWith('teacher/')) && route !== 'admin/login') {
+  // Strict Admin / Staff Route Protection — block unauthorized users & students
+  if ((route.startsWith('admin/') || route.startsWith('teacher/') || route.startsWith('staff/')) && route !== 'admin/login') {
     if (!store.isAdminAuthenticated()) {
       showToast('Administrator authentication required.', 'warning');
       window.location.hash = '#admin/login';

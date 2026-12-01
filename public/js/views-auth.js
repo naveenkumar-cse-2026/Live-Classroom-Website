@@ -396,12 +396,17 @@ export function renderAdminLoginView(container) {
           <div class="admin-card card-3d p-6 space-y-4">
             <div class="border-b border-slate-100 pb-3 flex items-center justify-between">
               <div>
-                <h2 class="font-headline text-lg font-bold text-[#0F172A]">Secure Admin Sign In</h2>
-                <p class="text-xs text-slate-500">Restricted to authorized administrators only</p>
+                <h2 class="font-headline text-lg font-bold text-[#0F172A]">Admin &amp; Staff Sign In</h2>
+                <p class="text-xs text-slate-500">Restricted to authorized administrators &amp; faculty</p>
               </div>
               <span class="w-9 h-9 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center">
                 <span class="material-symbols-outlined text-[20px]">verified_user</span>
               </span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 text-xs font-semibold">
+              <button id="modeAdminBtn" type="button" class="py-1.5 rounded-lg bg-white text-[#0F172A] shadow-xs">Administrator</button>
+              <button id="modeStaffBtn" type="button" class="py-1.5 rounded-lg text-slate-500 hover:text-[#0F172A]">Staff / Faculty</button>
             </div>
 
             <div id="adminLoginError" role="alert" class="hidden p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-label flex items-center gap-2">
@@ -457,16 +462,37 @@ export function renderAdminLoginView(container) {
   bindPasswordToggle(container.querySelector('#toggleAdminPwdBtn'), container.querySelector('#adminPwdInput'));
 
   let inFlight = false;
+  let loginRole = 'admin';
   const errBox = container.querySelector('#adminLoginError');
   const errText = container.querySelector('#adminLoginErrorText');
   const submitBtn = container.querySelector('#adminLoginSubmitBtn');
   const btnIcon = container.querySelector('#adminLoginBtnIcon');
   const btnText = container.querySelector('#adminLoginBtnText');
+  const modeAdminBtn = container.querySelector('#modeAdminBtn');
+  const modeStaffBtn = container.querySelector('#modeStaffBtn');
+  const nameInp = container.querySelector('#adminNameInput');
+
+  const setRoleMode = (r) => {
+    loginRole = r;
+    if (r === 'staff') {
+      modeStaffBtn.className = 'py-1.5 rounded-lg bg-white text-[#0F172A] shadow-xs';
+      modeAdminBtn.className = 'py-1.5 rounded-lg text-slate-500 hover:text-[#0F172A]';
+      nameInp.placeholder = 'Enter staff email or name';
+      btnText.textContent = 'Sign In as Staff / Faculty';
+    } else {
+      modeAdminBtn.className = 'py-1.5 rounded-lg bg-white text-[#0F172A] shadow-xs';
+      modeStaffBtn.className = 'py-1.5 rounded-lg text-slate-500 hover:text-[#0F172A]';
+      nameInp.placeholder = 'Enter administrator name';
+      btnText.textContent = 'Sign In as Administrator';
+    }
+  };
+  modeAdminBtn?.addEventListener('click', () => setRoleMode('admin'));
+  modeStaffBtn?.addEventListener('click', () => setRoleMode('staff'));
 
   const showErr = (msg) => { errText.textContent = msg; errBox.classList.remove('hidden'); };
   const clearErr = () => errBox.classList.add('hidden');
 
-  container.querySelector('#adminNameInput').addEventListener('input', clearErr);
+  nameInp.addEventListener('input', clearErr);
   container.querySelector('#adminPwdInput').addEventListener('input', clearErr);
 
   container.querySelector('#adminLoginForm').addEventListener('submit', async (e) => {
@@ -474,10 +500,10 @@ export function renderAdminLoginView(container) {
     if (inFlight) return;
     clearErr();
 
-    const name = container.querySelector('#adminNameInput').value.trim();
+    const name = nameInp.value.trim();
     const pwd = container.querySelector('#adminPwdInput').value;
 
-    if (!name) { showErr('Please enter the administrator name'); return; }
+    if (!name) { showErr(loginRole === 'staff' ? 'Please enter staff email or name' : 'Please enter the administrator name'); return; }
     if (!pwd) { showErr('Please enter your password'); return; }
 
     inFlight = true;
@@ -487,13 +513,20 @@ export function renderAdminLoginView(container) {
     btnText.textContent = 'Verifying Credentials...';
 
     try {
-      const result = await store.loginAdmin(name, pwd);
-      if (!result.ok) {
-        showErr(result.error || 'Invalid administrator name or password');
-        return;
+      if (loginRole === 'staff') {
+        const result = await store.loginStaff(name, pwd);
+        if (!result.ok) { showErr(result.error || 'Invalid staff credentials'); return; }
+        showToast(`Signed in as Staff (${result.teacher?.name || name})`, 'success');
+        window.location.hash = '#staff/dashboard';
+      } else {
+        const result = await store.loginAdmin(name, pwd);
+        if (!result.ok) {
+          showErr(result.error || 'Invalid administrator name or password');
+          return;
+        }
+        showToast(`Signed in as Administrator (${result.admin?.name || name})`, 'success');
+        window.location.hash = '#admin/dashboard';
       }
-      showToast(`Signed in as Administrator (${result.admin?.name || name})`, 'success');
-      window.location.hash = '#admin/dashboard';
     } catch {
       showErr('Unable to reach authentication server.');
     } finally {
@@ -501,7 +534,7 @@ export function renderAdminLoginView(container) {
       submitBtn.disabled = false;
       btnIcon.textContent = 'shield_person';
       btnIcon.classList.remove('animate-spin');
-      btnText.textContent = 'Sign In as Administrator';
+      btnText.textContent = loginRole === 'staff' ? 'Sign In as Staff / Faculty' : 'Sign In as Administrator';
     }
   });
 }

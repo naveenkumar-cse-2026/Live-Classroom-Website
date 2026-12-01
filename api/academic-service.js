@@ -1,0 +1,372 @@
+/**
+ * Student Academic Analytics & Monitoring Service
+ * Computes real-time academic metrics from actual database records,
+ * enforces strict role-based data isolation (Admin, Staff, Student),
+ * and generates grounded AI academic performance reports.
+ */
+
+const { callGeminiServer } = require('./ai-service');
+
+function staffCanAccessStudent(staffUser, student) {
+  if (!staffUser || !student) return false;
+  const assigned = Array.isArray(staffUser.assignedClasses) && staffUser.assignedClasses.length > 0
+    ? staffUser.assignedClasses
+    : (staffUser.department ? [staffUser.department] : []);
+  if (assigned.some((c) => String(c).trim().toUpperCase() === 'ALL')) return true;
+  const stuClass = `${student.department || ''} ${student.program || ''} ${student.section || ''}`.toUpperCase();
+  return assigned.some((c) => {
+    const token = String(c || '').trim().toUpperCase();
+    return token && stuClass.includes(token);
+  });
+}
+
+function getStudentAssignmentList(db, student) {
+  const all = Array.isArray(db.assignments) ? db.assignments : [];
+  const stuClass = `${student.department || ''} ${student.program || ''} ${student.section || ''}`.toUpperCase();
+  const submissions = db.assignmentSubmissions && typeof db.assignmentSubmissions === 'object'
+    ? db.assignmentSubmissions
+    : {};
+
+  return all
+    .filter((a) => {
+      if (!a) return false;
+      const tc = String(a.targetClass || 'ALL').trim().toUpperCase();
+      return tc === 'ALL' || (stuClass && stuClass.includes(tc));
+    })
+    .map((a) => {
+      const subKey = `${a.id}:${student.id}`;
+      const sub = submissions[subKey] || null;
+      const status = sub?.status || a.status || 'Pending';
+      const score = sub?.score ?? a.score ?? null;
+      return {
+        id: a.id,
+        title: a.title,
+        course: a.course,
+        dueDate: a.dueDate || a.dueLabel || '',
+        dueAt: a.dueAt || '',
+        points: Number(a.points) || 100,
+        status,
+        score,
+        feedback: sub?.feedback || a.feedback || '',
+        submittedAt: sub?.submittedAt || '',
+      };
+    });
+}
+
+function computeStudentAcademicProfile(db, student) {
+  const attAll = (Array.isArray(db.attendanceRecords) ? db.attendanceRecords : [])
+    .filter((r) => r && r.studentId === student.id)
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+
+  let attendancePercentage = Number(student.attendance ?? 0);
+  if (attAll.length > 0) {
+    const presentCount = attAll.filter((r) => r.status === 'Present' || r.status === 'Late').length;
+    attendancePercentage = Math.round((presentCount / attAll.length) * 100);
+  }
+
+  const marksAll = (Array.isArray(db.examMarks) ? db.examMarks : [])
+    .filter((m) => m && m.studentId === student.id)
+    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+
+  const subjectMap = new Map();
+  const examMap = new Map();
+  let totalObtained = 0;
+  let totalMax = 0;
+  let internalObtained = 0;
+  let internalMax = 0;
+
+  for (const m of marksAll) {
+    const maxM = Math.max(1, Number(m.maxMarks) || 100);
+    const obt = Math.max(0, Math.min(maxM, Number(m.marksObtained) || 0));
+    totalObtained += obt;
+    totalMax += maxM;
+
+    if (String(m.examType || 'Internal').toLowerCase().includes('internal') || String(m.examType || '').toLowerCase() === 'assessment') {
+      internalObtained += obt;
+      internalMax += maxM;
+    }
+
+    const subjKey = String(m.subject || 'General').trim();
+    if (!subjectMap.has(subjKey)) subjectMap.set(subjKey, { subject: subjKey, obtained: 0, max: 0, count: 0 });
+    const sEntry = subjectMap.get(subjKey);
+    sEntry.obtained += obt;
+    sEntry.max += maxM;
+    sEntry.count += 1;
+
+    const exKey = String(m.examTitle || 'Exam').trim();
+    if (!examMap.has(exKey)) examMap.set(exKey, { examTitle: exKey, examType: m.examType || 'Internal', obtained: 0, max: 0, count: 0 });
+    const eEntry = examMap.get(exKey);
+    eEntry.obtained += obt;
+    eEntry.max += maxM;
+    eEntry.count += 1;
+  }
+
+  const overallPerformance = totalMax > 0 ? Math.round((totalObtained / totalMax) * 100) : null;
+  const internalAverage = internalMax > 0 ? Math.round((internalObtained / internalMax) * 100) : null;
+
+  const subjectMarks = [...subjectMap.values()].map((s) => ({
+    subject: s.subject,
+    percentage: Math.round((s.obtained / s.max) * 100),
+    obtained: s.obtained,
+    max: s.max,
+    assessments: s.count,
+  }));
+
+  const examComparison = [...examMap.values()].map((e) => ({
+    examTitle: e.examTitle,
+    examType: e.examType,
+    percentage: Math.round((e.obtained / e.max) * 100),
+    obtained: e.obtained,
+    max: e.max,
+  }));
+
+  const assignments = getStudentAssignmentList(db, student);
+  const completedCount = assignments.filter((a) => a.status === 'Graded' || a.status === 'Submitted' || a.status === 'Completed').length;
+  const assignmentCompletion = assignments.length > 0 ? Math.round((completedCount / assignments.length) * 100) : null;
+
+  const reports = (Array.isArray(db.academicReports) ? db.academicReports : [])
+    .filter((r) => r && r.scope === 'student' && r.targetId === student.id)
+    .slice(0, 5);
+
+  const missingDataFlags = [];
+  if (attAll.length === 0) missingDataFlags.push('No daily attendance records logged yet.');
+  if (marksAll.length === 0) missingDataFlags.push('No examination or internal marks recorded yet.');
+  if (assignments.length === 0) missingDataFlags.push('No assignments assigned yet.');
+
+  const needsSupport = attendancePercentage < 75 || (overallPerformance !== null && overallPerformance < 50);
+
+  return {
+    student: {
+      id: student.id,
+      name: student.name,
+      regNo: student.regNo,
+      department: student.department || '',
+      program: student.program || '',
+      section: student.section || '',
+      email: student.email || '',
+      avatarDataUrl: student.avatarDataUrl || '',
+      initials: student.initials || (student.name || 'S').slice(0, 2).toUpperCase(),
+      status: student.status || 'Active',
+    },
+    attendancePercentage,
+    attendanceRecordCount: attAll.length,
+    attendanceHistory: attAll.slice(0, 60),
+    overallPerformance,
+    internalAverage,
+    marksRecordCount: marksAll.length,
+    marksHistory: marksAll.slice(0, 60),
+    subjectMarks,
+    examComparison,
+    assignments,
+    assignmentStats: {
+      total: assignments.length,
+      completed: completedCount,
+      pending: assignments.length - completedCount,
+      completionRate: assignmentCompletion,
+    },
+    needsSupport,
+    aiReports: reports,
+    missingDataFlags,
+  };
+}
+
+function computeAdminAnalyticsOverview(db, staffUser = null) {
+  const allStudents = (Array.isArray(db.students) ? db.students : []).filter(Boolean);
+  const visibleStudents = staffUser
+    ? allStudents.filter((s) => staffCanAccessStudent(staffUser, s))
+    : allStudents;
+
+  const profiles = visibleStudents.map((s) => computeStudentAcademicProfile(db, s));
+  const totalStudents = profiles.length;
+
+  const avgAttendance = totalStudents > 0
+    ? Math.round(profiles.reduce((acc, p) => acc + (p.attendancePercentage || 0), 0) / totalStudents)
+    : 0;
+
+  const perfProfiles = profiles.filter((p) => p.overallPerformance !== null);
+  const overallPerformance = perfProfiles.length > 0
+    ? Math.round(perfProfiles.reduce((acc, p) => acc + p.overallPerformance, 0) / perfProfiles.length)
+    : 0;
+
+  const intProfiles = profiles.filter((p) => p.internalAverage !== null);
+  const avgInternalMarks = intProfiles.length > 0
+    ? Math.round(intProfiles.reduce((acc, p) => acc + p.internalAverage, 0) / intProfiles.length)
+    : 0;
+
+  const asgProfiles = profiles.filter((p) => p.assignmentStats.completionRate !== null);
+  const assignmentCompletionRate = asgProfiles.length > 0
+    ? Math.round(asgProfiles.reduce((acc, p) => acc + p.assignmentStats.completionRate, 0) / asgProfiles.length)
+    : 0;
+
+  const studentsRequiringSupport = profiles.filter((p) => p.needsSupport).length;
+
+  // Subject-wise averages
+  const subjAgg = new Map();
+  const classAgg = new Map();
+  const examAgg = new Map();
+  const buckets = { '90-100': 0, '75-89': 0, '60-74': 0, '50-59': 0, '<50': 0, 'No Marks': 0 };
+
+  let totalAsg = 0;
+  let completedAsg = 0;
+
+  for (const p of profiles) {
+    totalAsg += p.assignmentStats.total;
+    completedAsg += p.assignmentStats.completed;
+
+    if (p.overallPerformance === null) buckets['No Marks']++;
+    else if (p.overallPerformance >= 90) buckets['90-100']++;
+    else if (p.overallPerformance >= 75) buckets['75-89']++;
+    else if (p.overallPerformance >= 60) buckets['60-74']++;
+    else if (p.overallPerformance >= 50) buckets['50-59']++;
+    else buckets['<50']++;
+
+    const cls = p.student.department || 'Unassigned';
+    if (!classAgg.has(cls)) classAgg.set(cls, { className: cls, students: 0, attSum: 0, perfSum: 0, perfCount: 0 });
+    const cEntry = classAgg.get(cls);
+    cEntry.students++;
+    cEntry.attSum += p.attendancePercentage || 0;
+    if (p.overallPerformance !== null) {
+      cEntry.perfSum += p.overallPerformance;
+      cEntry.perfCount++;
+    }
+
+    for (const sm of p.subjectMarks) {
+      if (!subjAgg.has(sm.subject)) subjAgg.set(sm.subject, { subject: sm.subject, sum: 0, count: 0 });
+      const se = subjAgg.get(sm.subject);
+      se.sum += sm.percentage;
+      se.count++;
+    }
+
+    for (const ec of p.examComparison) {
+      if (!examAgg.has(ec.examTitle)) examAgg.set(ec.examTitle, { examTitle: ec.examTitle, sum: 0, count: 0 });
+      const ee = examAgg.get(ec.examTitle);
+      ee.sum += ec.percentage;
+      ee.count++;
+    }
+  }
+
+  const subjectAverages = [...subjAgg.values()].map((s) => ({
+    subject: s.subject,
+    average: Math.round(s.sum / s.count),
+    records: s.count,
+  }));
+
+  const classComparison = [...classAgg.values()].map((c) => ({
+    className: c.className,
+    students: c.students,
+    avgAttendance: Math.round(c.attSum / c.students),
+    avgPerformance: c.perfCount > 0 ? Math.round(c.perfSum / c.perfCount) : null,
+  }));
+
+  const examTrends = [...examAgg.values()].map((e) => ({
+    examTitle: e.examTitle,
+    average: Math.round(e.sum / e.count),
+    entries: e.count,
+  }));
+
+  const studentSummaries = profiles.map((p) => ({
+    id: p.student.id,
+    name: p.student.name,
+    regNo: p.student.regNo,
+    department: p.student.department,
+    section: p.student.section,
+    attendancePercentage: p.attendancePercentage,
+    overallPerformance: p.overallPerformance,
+    internalAverage: p.internalAverage,
+    assignmentCompletion: p.assignmentStats.completionRate,
+    needsSupport: p.needsSupport,
+    marksCount: p.marksRecordCount,
+    attendanceCount: p.attendanceRecordCount,
+  }));
+
+  return {
+    kpis: {
+      totalStudents,
+      avgAttendance,
+      overallPerformance,
+      avgInternalMarks,
+      assignmentCompletionRate,
+      studentsRequiringSupport,
+    },
+    charts: {
+      performanceBuckets: buckets,
+      subjectAverages,
+      classComparison,
+      examTrends,
+      assignmentStats: {
+        total: totalAsg,
+        completed: completedAsg,
+        pending: Math.max(0, totalAsg - completedAsg),
+      },
+    },
+    students: studentSummaries,
+    auditLogs: (db.academicAuditLogs || []).slice(0, 40),
+    classReports: (db.academicReports || []).filter((r) => r.scope === 'class').slice(0, 5),
+  };
+}
+
+async function generateAiAcademicReport({ db, scope, targetId, staffUser = null, actor }) {
+  let prompt = '';
+  if (scope === 'student') {
+    const stu = (db.students || []).find((s) => s && s.id === targetId);
+    if (!stu) return { ok: false, statusCode: 404, error: 'Student not found' };
+    if (staffUser && !staffCanAccessStudent(staffUser, stu)) {
+      return { ok: false, statusCode: 403, error: 'You are not authorized to analyze students outside your assigned classes.' };
+    }
+    const profile = computeStudentAcademicProfile(db, stu);
+    prompt = [
+      'You are an Academic Performance Analyst for Live AI Classroom.',
+      'STRICT RULE: Use ONLY the actual recorded data below. Never invent marks, attendance dates, or scores. If any section has 0 records, explicitly state that data is missing.',
+      `Student: ${profile.student.name} (${profile.student.regNo}), Dept: ${profile.student.department || 'N/A'}`,
+      `Attendance: ${profile.attendancePercentage}% (${profile.attendanceRecordCount} recorded session(s))`,
+      `Overall Exam Average: ${profile.overallPerformance !== null ? profile.overallPerformance + '%' : 'No exam marks recorded'}`,
+      `Internal Assessment Average: ${profile.internalAverage !== null ? profile.internalAverage + '%' : 'No internal marks recorded'}`,
+      `Subject Marks: ${profile.subjectMarks.length ? JSON.stringify(profile.subjectMarks) : 'None recorded'}`,
+      `Exam Comparison: ${profile.examComparison.length ? JSON.stringify(profile.examComparison) : 'None recorded'}`,
+      `Assignments: ${profile.assignmentStats.completed}/${profile.assignmentStats.total} completed`,
+      'Provide a concise, structured report with: 1) Attendance & Consistency Trend, 2) Subject-wise Strengths & Weaknesses, 3) Exam Progress, 4) Actionable Improvement Recommendations.',
+    ].join('\n');
+  } else {
+    const overview = computeAdminAnalyticsOverview(db, staffUser);
+    prompt = [
+      'You are an Academic Performance Analyst for Live AI Classroom.',
+      'STRICT RULE: Use ONLY the actual recorded statistics below. Never invent numbers or students. Explicitly note any missing data.',
+      `KPIs: ${JSON.stringify(overview.kpis)}`,
+      `Subject Averages: ${JSON.stringify(overview.charts.subjectAverages)}`,
+      `Class Comparison: ${JSON.stringify(overview.charts.classComparison)}`,
+      `Exam Trends: ${JSON.stringify(overview.charts.examTrends)}`,
+      'Provide a concise executive academic report with class strengths, risk areas, and concrete faculty interventions.',
+    ].join('\n');
+  }
+
+  const gemRes = await callGeminiServer({ prompt });
+  if (!gemRes.ok || !String(gemRes.text || '').trim()) {
+    return {
+      ok: false,
+      statusCode: gemRes.statusCode || 502,
+      error: gemRes.error || 'AI service unavailable for academic analysis.',
+    };
+  }
+
+  db.academicReports = Array.isArray(db.academicReports) ? db.academicReports : [];
+  const report = {
+    id: 'rep-' + Date.now(),
+    scope,
+    targetId: targetId || 'ALL',
+    reportText: String(gemRes.text).trim(),
+    model: gemRes.model || 'gemini',
+    generatedBy: actor?.name || 'System',
+    createdAt: new Date().toISOString(),
+  };
+  db.academicReports.unshift(report);
+  if (db.academicReports.length > 100) db.academicReports = db.academicReports.slice(0, 100);
+
+  return { ok: true, report };
+}
+
+module.exports = {
+  staffCanAccessStudent,
+  computeStudentAcademicProfile,
+  computeAdminAnalyticsOverview,
+  generateAiAcademicReport,
+};

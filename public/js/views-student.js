@@ -285,7 +285,17 @@ export function renderStudentHome(container) {
             <div class="flex items-center justify-between mb-3">
               <h2 class="font-headline text-base font-bold text-[#1E1B4B]">Quick Actions</h2>
             </div>
-            <div class="grid grid-cols-3 gap-3">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <a href="#student/analytics" class="student-card card-3d p-3.5 flex flex-col justify-between group">
+                <div class="w-9 h-9 rounded-xl bg-blue-50 border border-blue-200 text-[#2563EB] flex items-center justify-center mb-2">
+                  <span class="material-symbols-outlined text-[20px]">monitoring</span>
+                </div>
+                <div>
+                  <h3 class="font-headline text-xs font-semibold text-[#1E1B4B]">My Academics</h3>
+                  <p class="text-[10px] text-slate-500 mt-0.5">Marks &amp; AI report</p>
+                </div>
+              </a>
+
               <a href="#student/vault" class="student-card card-3d p-3.5 flex flex-col justify-between group">
                 <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-[#2563EB]/10 to-[#4F46E5]/15 border border-indigo-200/70 text-[#4F46E5] flex items-center justify-center mb-2">
                   <span class="material-symbols-outlined text-[20px]">menu_book</span>

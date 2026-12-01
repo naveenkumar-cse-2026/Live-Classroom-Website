@@ -36,6 +36,12 @@ const {
   sendWebPushNotification,
   broadcastPushToDbSubscribers,
 } = require('./push-service');
+const {
+  staffCanAccessStudent,
+  computeStudentAcademicProfile,
+  computeAdminAnalyticsOverview,
+  generateAiAcademicReport,
+} = require('./academic-service');
 
 // Auto-load .env in local development if environment variables are not pre-injected
 if (!process.env.SUPABASE_URL) {
@@ -454,7 +460,14 @@ function getInitialDb() {
     exams: [],
     personalReminders: [],
     smsLogs: [],
-    smsTemplates: getDefaultSmsTemplates(),
+    notificationTemplates: getDefaultNotificationTemplates(),
+    notificationLogs: [],
+    sentDeadlineReminders: [],
+    attendanceRecords: [],
+    examMarks: [],
+    assignmentSubmissions: {},
+    academicAuditLogs: [],
+    academicReports: [],
     aiConversations: [],
     aiChatThreads: [],
     aiQuizAttempts: [],
@@ -862,7 +875,8 @@ module.exports = async function handler(req, res) {
       reqPath.startsWith('/api/ai/') ||
       reqPath.startsWith('/api/push/') ||
       reqPath.startsWith('/api/sms/') ||
-      reqPath.startsWith('/api/notifications')
+      reqPath.startsWith('/api/notifications') ||
+      reqPath.startsWith('/api/academic/')
     ) {
       cachedDb = null;
     }
@@ -1253,6 +1267,73 @@ module.exports = async function handler(req, res) {
       });
     }
 
+    // 7b. Auth: Staff / Teacher Login
+    if (reqPath === '/api/auth/staff/login' && method === 'POST') {
+      const ident = String(body.identifier || '').trim().toLowerCase();
+      const pwd = String(body.password || '');
+      if (!ident || !pwd) {
+        return sendJson(res, 400, { ok: false, error: 'Staff email/name and password are required.' });
+      }
+      const teachers = Array.isArray(db.teachers) ? db.teachers : [];
+      const teacher = teachers.find((t) => t && (
+        String(t.email || '').trim().toLowerCase() === ident ||
+        String(t.name || '').trim().toLowerCase() === ident
+      ));
+      if (!teacher) {
+        return sendJson(res, 401, { ok: false, error: 'Staff account not found.' });
+      }
+      auth.teacherCredentials = auth.teacherCredentials || {};
+      const cred = auth.teacherCredentials[teacher.id];
+      if (!cred) {
+        return sendJson(res, 401, { ok: false, error: 'No staff password set. Ask your Administrator to set your Staff Portal password in Manage Teachers.' });
+      }
+      if (!verifyPassword(pwd, cred)) {
+        return sendJson(res, 401, { ok: false, error: 'Incorrect staff password.' });
+      }
+      const newSess = await createSession('teacher', teacher.id, teacher.name);
+      addActivityLog(db, `Staff ${teacher.name} signed in`);
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, {
+        ok: true,
+        token: newSess.token,
+        role: 'teacher',
+        teacher: {
+          id: teacher.id,
+          name: teacher.name,
+          email: teacher.email || '',
+          department: teacher.department || '',
+          designation: teacher.designation || 'Faculty',
+          assignedClasses: teacher.assignedClasses || (teacher.department ? [teacher.department] : []),
+        },
+      });
+    }
+
+    // 7c. Admin: Set Staff Password & Assigned Classes
+    if (reqPath === '/api/admin/staff/set-password' && method === 'POST') {
+      if (!session || session.role !== 'admin') {
+        return sendJson(res, 403, { ok: false, error: 'Administrator authentication required' });
+      }
+      const teacherId = String(body.teacherId || '').trim();
+      const newPwd = String(body.password || '');
+      if (!teacherId || newPwd.length < 6) {
+        return sendJson(res, 400, { ok: false, error: 'Teacher ID and password (min 6 chars) are required.' });
+      }
+      const teacher = (db.teachers || []).find((t) => t && t.id === teacherId);
+      if (!teacher) return sendJson(res, 404, { ok: false, error: 'Teacher not found.' });
+      if (Array.isArray(body.assignedClasses)) {
+        teacher.assignedClasses = body.assignedClasses.map((c) => String(c).trim()).filter(Boolean);
+      }
+      auth.teacherCredentials = auth.teacherCredentials || {};
+      auth.teacherCredentials[teacher.id] = hashPassword(newPwd);
+      await saveAuth(auth);
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true });
+    }
+
     // 8. Auth: Student Register
     if (reqPath === '/api/auth/student/register') {
       if (method !== 'POST') {
@@ -1402,6 +1483,11 @@ module.exports = async function handler(req, res) {
       body.notificationLogs = Array.isArray(db.notificationLogs) ? db.notificationLogs : [];
       body.notificationTemplates = db.notificationTemplates && typeof db.notificationTemplates === 'object' ? db.notificationTemplates : {};
       body.sentDeadlineReminders = Array.isArray(db.sentDeadlineReminders) ? db.sentDeadlineReminders : [];
+      body.attendanceRecords = Array.isArray(db.attendanceRecords) ? db.attendanceRecords : [];
+      body.examMarks = Array.isArray(db.examMarks) ? db.examMarks : [];
+      body.assignmentSubmissions = db.assignmentSubmissions && typeof db.assignmentSubmissions === 'object' ? db.assignmentSubmissions : {};
+      body.academicAuditLogs = Array.isArray(db.academicAuditLogs) ? db.academicAuditLogs : [];
+      body.academicReports = Array.isArray(db.academicReports) ? db.academicReports : [];
       body.smsLogs = Array.isArray(db.smsLogs) ? db.smsLogs : [];
       body.personalReminders = Array.isArray(db.personalReminders) ? db.personalReminders : [];
       body.aiUsageLogs = Array.isArray(db.aiUsageLogs) ? db.aiUsageLogs : [];
@@ -2092,6 +2178,238 @@ module.exports = async function handler(req, res) {
         totalLogs: logs.length,
         logs: logs.slice(0, 50),
       });
+    }
+
+    // 14d. Student Academic Analytics & Monitoring APIs (Strict Role Isolation)
+    if (reqPath === '/api/academic/me' && method === 'GET') {
+      if (!session || session.role !== 'student') {
+        return sendJson(res, 403, { ok: false, error: 'Student authentication required.' });
+      }
+      const stu = (db.students || []).find((s) => s && s.id === session.userId);
+      if (!stu) return sendJson(res, 404, { ok: false, error: 'Authenticated student record not found.' });
+      const profile = computeStudentAcademicProfile(db, stu);
+      return sendJson(res, 200, { ok: true, profile });
+    }
+
+    if (reqPath === '/api/academic/overview' && method === 'GET') {
+      if (!session || (session.role !== 'admin' && session.role !== 'teacher')) {
+        return sendJson(res, 403, { ok: false, error: 'Administrator or Staff authentication required.' });
+      }
+      const staffUser = session.role === 'teacher'
+        ? (db.teachers || []).find((t) => t && t.id === session.userId) || null
+        : null;
+      if (session.role === 'teacher' && !staffUser) {
+        return sendJson(res, 403, { ok: false, error: 'Staff profile not found.' });
+      }
+      const overview = computeAdminAnalyticsOverview(db, staffUser);
+      return sendJson(res, 200, { ok: true, role: session.role, staffUser, ...overview });
+    }
+
+    if (reqPath === '/api/academic/student' && method === 'GET') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      const urlObj = new URL(req.url || '', 'http://localhost');
+      const requestedId = String(urlObj.searchParams.get('id') || '').trim();
+      if (session.role === 'student') {
+        if (requestedId && requestedId !== session.userId) {
+          return sendJson(res, 403, { ok: false, error: 'Access denied: students can only view their own academic record.' });
+        }
+        const selfStu = (db.students || []).find((s) => s && s.id === session.userId);
+        if (!selfStu) return sendJson(res, 404, { ok: false, error: 'Student not found' });
+        return sendJson(res, 200, { ok: true, profile: computeStudentAcademicProfile(db, selfStu) });
+      }
+      if (session.role !== 'admin' && session.role !== 'teacher') {
+        return sendJson(res, 403, { ok: false, error: 'Unauthorized role.' });
+      }
+      const stu = (db.students || []).find((s) => s && s.id === requestedId);
+      if (!stu) return sendJson(res, 404, { ok: false, error: 'Student not found.' });
+      if (session.role === 'teacher') {
+        const staffUser = (db.teachers || []).find((t) => t && t.id === session.userId);
+        if (!staffCanAccessStudent(staffUser, stu)) {
+          return sendJson(res, 403, { ok: false, error: 'Access denied: student is outside your assigned classes.' });
+        }
+      }
+      return sendJson(res, 200, { ok: true, profile: computeStudentAcademicProfile(db, stu) });
+    }
+
+    if (reqPath === '/api/academic/attendance' && method === 'POST') {
+      if (!session || (session.role !== 'admin' && session.role !== 'teacher')) {
+        return sendJson(res, 403, { ok: false, error: 'Only authorized Admin or Staff can record official attendance.' });
+      }
+      const staffUser = session.role === 'teacher' ? (db.teachers || []).find((t) => t && t.id === session.userId) : null;
+      const entries = Array.isArray(body.entries) ? body.entries : [body];
+      const dateStr = String(body.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
+      const subject = String(body.subject || 'General').trim() || 'General';
+      db.attendanceRecords = Array.isArray(db.attendanceRecords) ? db.attendanceRecords : [];
+      db.academicAuditLogs = Array.isArray(db.academicAuditLogs) ? db.academicAuditLogs : [];
+
+      let updatedCount = 0;
+      for (const item of entries) {
+        const studentId = String(item?.studentId || '').trim();
+        const status = ['Present', 'Absent', 'Late'].includes(item?.status) ? item.status : '';
+        if (!studentId || !status) continue;
+        const stu = (db.students || []).find((s) => s && s.id === studentId);
+        if (!stu) continue;
+        if (staffUser && !staffCanAccessStudent(staffUser, stu)) {
+          return sendJson(res, 403, { ok: false, error: `Access denied for student ${stu.name} (outside assigned classes).` });
+        }
+        const existingIdx = db.attendanceRecords.findIndex(
+          (r) => r && r.studentId === studentId && r.date === dateStr && r.subject === subject
+        );
+        const prevStatus = existingIdx >= 0 ? db.attendanceRecords[existingIdx].status : 'None';
+        const rec = {
+          id: existingIdx >= 0 ? db.attendanceRecords[existingIdx].id : `att-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          studentId,
+          date: dateStr,
+          subject,
+          status,
+          markedBy: session.name || session.userId,
+          markedByRole: session.role,
+          updatedAt: new Date().toISOString(),
+        };
+        if (existingIdx >= 0) db.attendanceRecords[existingIdx] = rec;
+        else db.attendanceRecords.unshift(rec);
+
+        // Recalculate student's aggregate attendance %
+        const stuAtt = db.attendanceRecords.filter((r) => r.studentId === studentId);
+        const pres = stuAtt.filter((r) => r.status === 'Present' || r.status === 'Late').length;
+        stu.attendance = stuAtt.length > 0 ? Math.round((pres / stuAtt.length) * 100) : stu.attendance;
+
+        db.academicAuditLogs.unshift({
+          id: 'aud-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+          action: 'ATTENDANCE_UPDATE',
+          targetStudentId: studentId,
+          targetStudentName: stu.name,
+          actorId: session.userId,
+          actorName: session.name || session.userId,
+          actorRole: session.role,
+          summary: `${subject} (${dateStr}): ${prevStatus} -> ${status}`,
+          createdAt: new Date().toISOString(),
+        });
+        updatedCount++;
+      }
+      if (db.academicAuditLogs.length > 300) db.academicAuditLogs = db.academicAuditLogs.slice(0, 300);
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true, updatedCount });
+    }
+
+    if (reqPath === '/api/academic/marks' && method === 'POST') {
+      if (!session || (session.role !== 'admin' && session.role !== 'teacher')) {
+        return sendJson(res, 403, { ok: false, error: 'Only authorized Admin or Staff can enter official examination marks.' });
+      }
+      const staffUser = session.role === 'teacher' ? (db.teachers || []).find((t) => t && t.id === session.userId) : null;
+      const studentId = String(body.studentId || '').trim();
+      const subject = String(body.subject || '').trim();
+      const examTitle = String(body.examTitle || '').trim();
+      const examType = String(body.examType || 'Internal').trim();
+      const maxMarks = Math.max(1, Number(body.maxMarks) || 100);
+      const marksObtained = Math.max(0, Math.min(maxMarks, Number(body.marksObtained)));
+      if (!studentId || !subject || !examTitle || Number.isNaN(marksObtained)) {
+        return sendJson(res, 400, { ok: false, error: 'Student, subject, exam title, and valid marks are required.' });
+      }
+      const stu = (db.students || []).find((s) => s && s.id === studentId);
+      if (!stu) return sendJson(res, 404, { ok: false, error: 'Student not found.' });
+      if (staffUser && !staffCanAccessStudent(staffUser, stu)) {
+        return sendJson(res, 403, { ok: false, error: 'Access denied: student is outside your assigned classes.' });
+      }
+
+      db.examMarks = Array.isArray(db.examMarks) ? db.examMarks : [];
+      db.academicAuditLogs = Array.isArray(db.academicAuditLogs) ? db.academicAuditLogs : [];
+      const existingIdx = db.examMarks.findIndex(
+        (m) => m && m.studentId === studentId && m.subject.toLowerCase() === subject.toLowerCase() && m.examTitle.toLowerCase() === examTitle.toLowerCase()
+      );
+      const prevMarks = existingIdx >= 0 ? `${db.examMarks[existingIdx].marksObtained}/${db.examMarks[existingIdx].maxMarks}` : 'None';
+      const entry = {
+        id: existingIdx >= 0 ? db.examMarks[existingIdx].id : `mk-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        studentId,
+        examTitle,
+        examType,
+        subject,
+        maxMarks,
+        marksObtained,
+        recordedBy: session.name || session.userId,
+        recordedByRole: session.role,
+        updatedAt: new Date().toISOString(),
+      };
+      if (existingIdx >= 0) db.examMarks[existingIdx] = entry;
+      else db.examMarks.unshift(entry);
+
+      db.academicAuditLogs.unshift({
+        id: 'aud-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+        action: 'MARKS_UPDATE',
+        targetStudentId: studentId,
+        targetStudentName: stu.name,
+        actorId: session.userId,
+        actorName: session.name || session.userId,
+        actorRole: session.role,
+        summary: `${examTitle} • ${subject}: ${prevMarks} -> ${marksObtained}/${maxMarks}`,
+        createdAt: new Date().toISOString(),
+      });
+      if (db.academicAuditLogs.length > 300) db.academicAuditLogs = db.academicAuditLogs.slice(0, 300);
+
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true, mark: entry });
+    }
+
+    if (reqPath === '/api/academic/assignment-status' && method === 'POST') {
+      if (!session || (session.role !== 'admin' && session.role !== 'teacher')) {
+        return sendJson(res, 403, { ok: false, error: 'Only authorized Admin or Staff can update assignment submission status.' });
+      }
+      const staffUser = session.role === 'teacher' ? (db.teachers || []).find((t) => t && t.id === session.userId) : null;
+      const assignmentId = String(body.assignmentId || '').trim();
+      const studentId = String(body.studentId || '').trim();
+      const status = String(body.status || 'Graded').trim();
+      const score = body.score !== undefined && body.score !== '' ? Number(body.score) : null;
+      const feedback = String(body.feedback || '').trim();
+      const stu = (db.students || []).find((s) => s && s.id === studentId);
+      if (!stu || !assignmentId) return sendJson(res, 400, { ok: false, error: 'Assignment ID and valid Student ID are required.' });
+      if (staffUser && !staffCanAccessStudent(staffUser, stu)) {
+        return sendJson(res, 403, { ok: false, error: 'Access denied: student is outside your assigned classes.' });
+      }
+      db.assignmentSubmissions = db.assignmentSubmissions && typeof db.assignmentSubmissions === 'object' ? db.assignmentSubmissions : {};
+      db.assignmentSubmissions[`${assignmentId}:${studentId}`] = {
+        assignmentId,
+        studentId,
+        status,
+        score,
+        feedback,
+        updatedBy: session.name || session.userId,
+        submittedAt: new Date().toISOString(),
+      };
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (reqPath === '/api/academic/ai-analyze' && method === 'POST') {
+      if (!session) return sendJson(res, 401, { ok: false, error: 'Authentication required' });
+      const scope = body.scope === 'class' ? 'class' : 'student';
+      let targetId = String(body.targetId || '').trim();
+      if (session.role === 'student') {
+        if (scope !== 'student' || (targetId && targetId !== session.userId)) {
+          return sendJson(res, 403, { ok: false, error: 'Students can only generate AI analysis for their own academic record.' });
+        }
+        targetId = session.userId;
+      }
+      const staffUser = session.role === 'teacher' ? (db.teachers || []).find((t) => t && t.id === session.userId) : null;
+      const result = await generateAiAcademicReport({
+        db,
+        scope,
+        targetId,
+        staffUser,
+        actor: { id: session.userId, name: session.name, role: session.role },
+      });
+      if (!result.ok) {
+        return sendJson(res, result.statusCode || 502, result);
+      }
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, result);
     }
 
     // 15. Route Not Found

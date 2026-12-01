@@ -735,6 +735,35 @@ class RealTimeStore {
     return { ok: true, admin: data.admin };
   }
 
+  async loginStaff(identifier, password) {
+    const protoErr = this._ensureHttpProtocol();
+    if (protoErr) return protoErr;
+    let res;
+    try {
+      res = await fetch('/api/auth/staff/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier, password }),
+      });
+    } catch {
+      return { ok: false, error: 'Cannot reach backend server.' };
+    }
+    const data = await this._parseApiResponse(res, 'Staff sign-in error');
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.error || 'Invalid staff credentials' };
+    }
+    this._markBackendReachable();
+    this.setAdminSession({
+      role: 'teacher',
+      token: data.token,
+      name: data.teacher?.name || identifier,
+      designation: data.teacher?.designation || 'Faculty',
+      teacher: data.teacher,
+    });
+    await this._refreshFromServer({ silent: true });
+    return { ok: true, teacher: data.teacher };
+  }
+
   async changeAdminPassword(currentPassword, newPassword) {
     const protoErr = this._ensureHttpProtocol();
     if (protoErr) return protoErr;

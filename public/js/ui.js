@@ -256,6 +256,7 @@ export function renderAdminSidebar(activeRoute) {
         <nav class="space-y-1">
           <div class="px-2 pb-1 text-[10px] font-code font-semibold uppercase text-slate-400 tracking-wider">Main Management</div>
           ${navLink('admin/dashboard', 'dashboard', 'Overview')}
+          ${navLink('admin/analytics', 'monitoring', 'Academic Analytics')}
           ${navLink('admin/students', 'group', 'Manage Students', studentCount.toLocaleString())}
           ${navLink('admin/teachers', 'co_present', 'Manage Teachers', teacherCount.toLocaleString())}
           ${navLink('admin/timetable', 'calendar_month', 'Timetable & Events', timetableCount.toLocaleString())}

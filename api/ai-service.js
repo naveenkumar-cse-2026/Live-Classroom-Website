@@ -606,5 +606,6 @@ module.exports = {
   getGeminiApiKey,
   getDailyUsageCount,
   checkGeminiHealth,
+  callGeminiServer,
   executeAiTool,
 };
