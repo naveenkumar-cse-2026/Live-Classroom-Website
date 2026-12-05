@@ -37,7 +37,7 @@ function openExcelImportModal(importType, token, onSuccess) {
   let fileName = '';
 
   openModal(`
-    <div class="p-5 sm:p-6 space-y-4 max-h-[88vh] overflow-y-auto">
+    <div class="rounded-2xl bg-white border border-slate-200 shadow-2xl p-5 sm:p-6 space-y-4 max-h-[88vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-slate-100 pb-3">
         <div>
           <h3 class="font-headline text-base font-bold text-[#0F172A]">${isAtt ? 'A. Upload Attendance Excel (.xlsx / .xls)' : 'B. Upload Examination Marks Excel (.xlsx / .xls)'}</h3>
@@ -165,29 +165,49 @@ function openExcelImportModal(importType, token, onSuccess) {
       validatedPayload = { mappedRows, validation: d };
       const sum = d.summary;
       host.querySelector('#excelSummaryBadges').innerHTML = `
-        <span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 font-code font-semibold">Valid: ${sum.valid}</span>
-        <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-code font-semibold">Unmatched RegNo: ${sum.unmatched}</span>
-        <span class="px-2.5 py-1 rounded-full bg-purple-100 text-purple-700 font-code font-semibold">Duplicates: ${sum.duplicates}</span>
-        <span class="px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 font-code font-semibold">Errors: ${sum.errors}</span>
+        <span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 font-code font-semibold">VALID RECORDS: ${sum.valid}</span>
+        <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-code font-semibold">UNMATCHED REGISTER NUMBERS: ${sum.unmatched}</span>
+        <span class="px-2.5 py-1 rounded-full bg-purple-100 text-purple-700 font-code font-semibold">DUPLICATE RECORDS: ${sum.duplicates}</span>
+        <span class="px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 font-code font-semibold">INVALID RECORDS: ${sum.errors}</span>
       `;
       const previewRows = [
-        ...d.validRows.slice(0, 15).map((r) => ({ ...r, _badge: 'Matched', _cls: 'bg-emerald-100 text-emerald-700' })),
+        ...d.validRows.slice(0, 20).map((r) => ({ ...r, _badge: 'Valid', _cls: 'bg-emerald-100 text-emerald-700' })),
         ...d.unmatchedRows.slice(0, 10).map((r) => ({ ...r, _badge: 'Unmatched', _cls: 'bg-amber-100 text-amber-800' })),
         ...d.duplicateRows.slice(0, 10).map((r) => ({ ...r, _badge: 'Duplicate', _cls: 'bg-purple-100 text-purple-700' })),
-        ...d.errorRows.slice(0, 10).map((r) => ({ ...r, _badge: 'Error', _cls: 'bg-rose-100 text-rose-700' })),
+        ...d.errorRows.slice(0, 10).map((r) => ({ ...r, _badge: 'Invalid', _cls: 'bg-rose-100 text-rose-700' })),
       ];
       host.querySelector('#excelPreviewTable').innerHTML = `
         <table class="w-full text-left border-collapse text-[11px]">
-          <thead><tr class="bg-slate-50 border-b border-slate-200 font-code text-slate-500"><th class="p-2">Row</th><th class="p-2">Reg No</th><th class="p-2">Status</th><th class="p-2">Details</th></tr></thead>
+          <thead>
+            <tr class="bg-slate-50 border-b border-slate-200 font-code text-slate-500">
+              <th class="p-2">Row #</th>
+              <th class="p-2">Register No</th>
+              <th class="p-2">Student Name</th>
+              <th class="p-2">Subject</th>
+              <th class="p-2">${isAtt ? 'Attendance' : 'Marks'}</th>
+              <th class="p-2">Validation Status</th>
+            </tr>
+          </thead>
           <tbody class="divide-y divide-slate-100">
-            ${previewRows.map((r) => `
-              <tr>
-                <td class="p-2 font-code">${r.rowNum}</td>
-                <td class="p-2 font-code font-semibold">${esc(r.regNo || '—')}</td>
-                <td class="p-2"><span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${r._cls}">${r._badge}</span></td>
-                <td class="p-2 text-slate-600">${esc(r.reason || (isAtt ? (r.mode === 'summary' ? `${r.studentName} • ${r.presentDays}/${r.workingDays} (${r.percentage}%)` : `${r.studentName} • ${r.date} • ${r.subject}: ${r.status}`) : `${r.studentName} • ${r.subject} (${r.examTitle}): ${r.marksObtained}/${r.maxMarks}`))}</td>
-              </tr>
-            `).join('')}
+            ${previewRows.map((r) => {
+              const stuName = r.studentName || r.raw?.studentName || '—';
+              const subj = r.subject || r.raw?.subject || (r.mode === 'summary' ? 'Overall' : '—');
+              const valCol = r.reason
+                ? r.reason
+                : (isAtt
+                    ? (r.mode === 'summary' ? `${r.presentDays}/${r.workingDays} (${r.percentage}%)` : `${r.date}: ${r.status}`)
+                    : `${r.examTitle}: ${r.marksObtained}/${r.maxMarks}`);
+              return `
+                <tr>
+                  <td class="p-2 font-code">${r.rowNum}</td>
+                  <td class="p-2 font-code font-semibold">${esc(r.regNo || '—')}</td>
+                  <td class="p-2 text-slate-700">${esc(stuName)}</td>
+                  <td class="p-2 text-slate-600">${esc(subj)}</td>
+                  <td class="p-2 text-slate-600">${esc(valCol)}</td>
+                  <td class="p-2"><span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${r._cls}">${r._badge}</span></td>
+                </tr>
+              `;
+            }).join('')}
           </tbody>
         </table>
       `;

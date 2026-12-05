@@ -68,9 +68,17 @@ export function init3DTilt(root = document) {
   });
 }
 
-export function openModal(html, onBind, maxWidthClass = 'max-w-2xl') {
+export function openModal(html, onBindOrOpts = null, maxWidthOrBind = 'max-w-2xl') {
   const host = document.getElementById('modal-host');
   if (!host) return;
+  let onBind = typeof onBindOrOpts === 'function' ? onBindOrOpts : null;
+  let maxWidthClass = typeof maxWidthOrBind === 'string' ? maxWidthOrBind : 'max-w-2xl';
+  if (onBindOrOpts && typeof onBindOrOpts === 'object' && onBindOrOpts.maxWidth) {
+    maxWidthClass = onBindOrOpts.maxWidth;
+  }
+  if (!onBind && typeof maxWidthOrBind === 'function') {
+    onBind = maxWidthOrBind;
+  }
   host.innerHTML = `
     <div id="activeModalBackdrop" class="modal-backdrop-enter fixed inset-0 z-[60] bg-[#0F172A]/45 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
       <div id="activeModalPanel" class="modal-panel-enter w-full ${maxWidthClass} my-auto">${html}</div>
