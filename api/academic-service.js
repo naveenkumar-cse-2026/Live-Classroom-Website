@@ -7,6 +7,16 @@
 
 const { callGeminiServer } = require('./ai-service');
 
+function normalizeRegNo(raw) {
+  return String(raw || '').replace(/\s+/g, '').trim().toUpperCase();
+}
+
+function findStudentByRegNo(students, regNo) {
+  const norm = normalizeRegNo(regNo);
+  if (!norm) return null;
+  return (Array.isArray(students) ? students : []).find((s) => s && normalizeRegNo(s.regNo) === norm) || null;
+}
+
 function staffCanAccessStudent(staffUser, student) {
   if (!staffUser || !student) return false;
   const assigned = Array.isArray(staffUser.assignedClasses) && staffUser.assignedClasses.length > 0
@@ -54,15 +64,25 @@ function getStudentAssignmentList(db, student) {
 }
 
 function computeStudentAcademicProfile(db, student) {
+  const stuRegNorm = normalizeRegNo(student.regNo);
   const attAll = (Array.isArray(db.attendanceRecords) ? db.attendanceRecords : [])
-    .filter((r) => r && r.studentId === student.id)
+    .filter((r) => r && (r.studentId === student.id || (stuRegNorm && normalizeRegNo(r.regNo) === stuRegNorm)) && r.status !== 'Holiday')
     .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 
-  const workingDays = attAll.length;
-  const presentDays = attAll.filter((r) => r.status === 'Present' || r.status === 'Late').length;
-  const absentDays = attAll.filter((r) => r.status === 'Absent').length;
+  const summaries = db.attendanceSummaries && typeof db.attendanceSummaries === 'object' ? db.attendanceSummaries : {};
+  const summaryRec = summaries[student.id] || (stuRegNorm ? summaries[stuRegNorm] : null);
+
+  let workingDays = attAll.length;
+  let presentDays = attAll.filter((r) => r.status === 'Present' || r.status === 'Late').length;
+  let absentDays = attAll.filter((r) => r.status === 'Absent').length;
   let attendancePercentage = Number(student.attendance ?? 0);
+
   if (workingDays > 0) {
+    attendancePercentage = Math.round((presentDays / workingDays) * 100);
+  } else if (summaryRec && Number(summaryRec.workingDays) > 0) {
+    workingDays = Number(summaryRec.workingDays);
+    presentDays = Number(summaryRec.presentDays) || 0;
+    absentDays = Number(summaryRec.absentDays ?? Math.max(0, workingDays - presentDays));
     attendancePercentage = Math.round((presentDays / workingDays) * 100);
   }
 
@@ -82,7 +102,7 @@ function computeStudentAcademicProfile(db, student) {
   }));
 
   const marksAll = (Array.isArray(db.examMarks) ? db.examMarks : [])
-    .filter((m) => m && m.studentId === student.id)
+    .filter((m) => m && (m.studentId === student.id || (stuRegNorm && normalizeRegNo(m.regNo) === stuRegNorm)))
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
 
   const subjectMap = new Map();
@@ -170,7 +190,16 @@ function computeStudentAcademicProfile(db, student) {
   if (marksAll.length === 0) missingDataFlags.push('No examination or internal marks recorded yet.');
   if (assignments.length === 0) missingDataFlags.push('No assignments assigned yet.');
 
-  const needsSupport = attendancePercentage < 75 || (overallPerformance !== null && overallPerformance < 50);
+  const minAttendanceWarning = Number(db.settings?.minAttendanceWarning ?? 75);
+  const lowAttendanceWarning = workingDays > 0 && attendancePercentage < minAttendanceWarning;
+  const needsSupport = (workingDays > 0 && attendancePercentage < minAttendanceWarning) || (overallPerformance !== null && overallPerformance < 50);
+
+  const timestamps = [
+    ...attAll.map((r) => r.updatedAt),
+    ...marksAll.map((m) => m.updatedAt),
+    summaryRec?.updatedAt,
+  ].filter(Boolean).sort();
+  const lastUpdatedAt = timestamps.length ? timestamps[timestamps.length - 1] : '';
 
   return {
     student: {
@@ -186,6 +215,9 @@ function computeStudentAcademicProfile(db, student) {
       status: student.status || 'Active',
     },
     attendancePercentage,
+    minAttendanceWarning,
+    lowAttendanceWarning,
+    lastUpdatedAt,
     workingDays,
     presentDays,
     absentDays,
@@ -346,6 +378,8 @@ function computeAdminAnalyticsOverview(db, staffUser = null) {
     students: studentSummaries,
     auditLogs: (db.academicAuditLogs || []).slice(0, 40),
     classReports: (db.academicReports || []).filter((r) => r.scope === 'class').slice(0, 5),
+    importHistory: (db.academicImportHistory || []).slice(0, 30),
+    minAttendanceWarning: Number(db.settings?.minAttendanceWarning ?? 75),
   };
 }
 
@@ -408,9 +442,250 @@ async function generateAiAcademicReport({ db, scope, targetId, staffUser = null,
   return { ok: true, report };
 }
 
+function validateExcelImportRows({ db, type, rows = [], staffUser = null }) {
+  const students = Array.isArray(db.students) ? db.students : [];
+  const validRows = [];
+  const unmatchedRows = [];
+  const duplicateRows = [];
+  const errorRows = [];
+  const seenKeys = new Set();
+
+  rows.forEach((raw, idx) => {
+    const rowNum = idx + 2;
+    const regNo = normalizeRegNo(raw?.regNo);
+    if (!regNo) {
+      errorRows.push({ rowNum, regNo: '', reason: 'Missing Register Number', raw });
+      return;
+    }
+    const stu = findStudentByRegNo(students, regNo);
+    if (!stu) {
+      unmatchedRows.push({ rowNum, regNo, studentName: String(raw?.studentName || ''), reason: 'Register Number not found in student directory', raw });
+      return;
+    }
+    if (staffUser && !staffCanAccessStudent(staffUser, stu)) {
+      unmatchedRows.push({ rowNum, regNo, studentName: stu.name, reason: 'Student is outside your assigned classes', raw });
+      return;
+    }
+
+    if (type === 'attendance') {
+      const dateStr = String(raw?.date || '').trim();
+      const subject = String(raw?.subject || 'General').trim() || 'General';
+      const statusRaw = String(raw?.status || '').trim();
+      const hasDaily = Boolean(dateStr || statusRaw);
+      if (hasDaily) {
+        const normStatus = /^p/i.test(statusRaw) ? 'Present'
+          : /^a/i.test(statusRaw) ? 'Absent'
+          : /^l/i.test(statusRaw) ? 'Late'
+          : /^h/i.test(statusRaw) ? 'Holiday'
+          : '';
+        if (!normStatus) {
+          errorRows.push({ rowNum, regNo, reason: `Invalid attendance status "${statusRaw}" (use Present/Absent/Late/Holiday)`, raw });
+          return;
+        }
+        const finalDate = dateStr || new Date().toISOString().slice(0, 10);
+        const key = `att:${regNo}:${finalDate}:${subject.toLowerCase()}`;
+        if (seenKeys.has(key)) {
+          duplicateRows.push({ rowNum, regNo, reason: `Duplicate row for ${regNo} on ${finalDate} (${subject})`, raw });
+          return;
+        }
+        seenKeys.add(key);
+        validRows.push({ rowNum, mode: 'daily', studentId: stu.id, studentName: stu.name, regNo, date: finalDate, subject, status: normStatus });
+      } else {
+        const presentDays = Number(raw?.presentDays);
+        const workingDays = Number(raw?.workingDays);
+        const absentDays = raw?.absentDays !== undefined && raw?.absentDays !== '' ? Number(raw.absentDays) : Math.max(0, workingDays - presentDays);
+        if (Number.isNaN(presentDays) || Number.isNaN(workingDays) || workingDays <= 0 || presentDays < 0 || presentDays > workingDays) {
+          errorRows.push({ rowNum, regNo, reason: 'Invalid Present Days / Working Days totals', raw });
+          return;
+        }
+        const key = `attsum:${regNo}`;
+        if (seenKeys.has(key)) {
+          duplicateRows.push({ rowNum, regNo, reason: `Duplicate summary row for ${regNo}`, raw });
+          return;
+        }
+        seenKeys.add(key);
+        validRows.push({
+          rowNum,
+          mode: 'summary',
+          studentId: stu.id,
+          studentName: stu.name,
+          regNo,
+          presentDays,
+          absentDays,
+          workingDays,
+          percentage: Math.round((presentDays / workingDays) * 100),
+        });
+      }
+    } else {
+      const subject = String(raw?.subject || '').trim();
+      const examTitle = String(raw?.examTitle || raw?.examType || 'Examination').trim();
+      const examType = String(raw?.examType || examTitle || 'Examination').trim();
+      const maxMarks = raw?.maxMarks !== undefined && raw?.maxMarks !== '' ? Number(raw.maxMarks) : 100;
+      const marksObtained = Number(raw?.marksObtained);
+      if (!subject || Number.isNaN(marksObtained) || Number.isNaN(maxMarks) || maxMarks <= 0 || marksObtained < 0 || marksObtained > maxMarks) {
+        errorRows.push({ rowNum, regNo, reason: 'Missing subject or invalid marks (must be 0 <= obtained <= max)', raw });
+        return;
+      }
+      const key = `mk:${regNo}:${subject.toLowerCase()}:${examTitle.toLowerCase()}`;
+      if (seenKeys.has(key)) {
+        duplicateRows.push({ rowNum, regNo, reason: `Duplicate marks row for ${regNo} • ${subject} • ${examTitle}`, raw });
+        return;
+      }
+      seenKeys.add(key);
+      validRows.push({ rowNum, studentId: stu.id, studentName: stu.name, regNo, subject, examTitle, examType, marksObtained, maxMarks });
+    }
+  });
+
+  return {
+    ok: true,
+    validRows,
+    unmatchedRows,
+    duplicateRows,
+    errorRows,
+    summary: {
+      total: rows.length,
+      valid: validRows.length,
+      unmatched: unmatchedRows.length,
+      duplicates: duplicateRows.length,
+      errors: errorRows.length,
+    },
+  };
+}
+
+function applyExcelImport({ db, type, rows = [], fileName = 'upload.xlsx', sheetName = 'Sheet1', overwriteExisting = false, staffUser = null, actor }) {
+  const val = validateExcelImportRows({ db, type, rows, staffUser });
+  const nowIso = new Date().toISOString();
+  let importedCount = 0;
+  let skippedCount = 0;
+
+  db.attendanceRecords = Array.isArray(db.attendanceRecords) ? db.attendanceRecords : [];
+  db.attendanceSummaries = db.attendanceSummaries && typeof db.attendanceSummaries === 'object' ? db.attendanceSummaries : {};
+  db.examMarks = Array.isArray(db.examMarks) ? db.examMarks : [];
+  db.academicAuditLogs = Array.isArray(db.academicAuditLogs) ? db.academicAuditLogs : [];
+  db.academicImportHistory = Array.isArray(db.academicImportHistory) ? db.academicImportHistory : [];
+
+  const touchedStudents = new Set();
+
+  if (type === 'attendance') {
+    for (const r of val.validRows) {
+      if (r.mode === 'daily') {
+        const idx = db.attendanceRecords.findIndex(
+          (x) => x && (x.studentId === r.studentId || normalizeRegNo(x.regNo) === r.regNo) && x.date === r.date && x.subject.toLowerCase() === r.subject.toLowerCase()
+        );
+        if (idx >= 0 && !overwriteExisting) {
+          skippedCount++;
+          continue;
+        }
+        const rec = {
+          id: idx >= 0 ? db.attendanceRecords[idx].id : `att-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+          studentId: r.studentId,
+          regNo: r.regNo,
+          date: r.date,
+          subject: r.subject,
+          status: r.status,
+          markedBy: actor?.name || 'Excel Import',
+          markedByRole: actor?.role || 'admin',
+          updatedAt: nowIso,
+        };
+        if (idx >= 0) db.attendanceRecords[idx] = rec;
+        else db.attendanceRecords.unshift(rec);
+        touchedStudents.add(r.studentId);
+        importedCount++;
+      } else {
+        const existingSum = db.attendanceSummaries[r.studentId];
+        if (existingSum && !overwriteExisting) {
+          skippedCount++;
+          continue;
+        }
+        db.attendanceSummaries[r.studentId] = {
+          studentId: r.studentId,
+          regNo: r.regNo,
+          presentDays: r.presentDays,
+          absentDays: r.absentDays,
+          workingDays: r.workingDays,
+          percentage: r.percentage,
+          updatedAt: nowIso,
+        };
+        const stu = (db.students || []).find((s) => s && s.id === r.studentId);
+        if (stu) stu.attendance = r.percentage;
+        importedCount++;
+      }
+    }
+    // Recalculate aggregate attendance % for students with daily records
+    for (const stuId of touchedStudents) {
+      const stu = (db.students || []).find((s) => s && s.id === stuId);
+      if (!stu) continue;
+      const recs = db.attendanceRecords.filter((x) => x && x.studentId === stuId && x.status !== 'Holiday');
+      if (recs.length > 0) {
+        const pres = recs.filter((x) => x.status === 'Present' || x.status === 'Late').length;
+        stu.attendance = Math.round((pres / recs.length) * 100);
+      }
+    }
+  } else {
+    for (const r of val.validRows) {
+      const idx = db.examMarks.findIndex(
+        (m) => m && (m.studentId === r.studentId || normalizeRegNo(m.regNo) === r.regNo) && m.subject.toLowerCase() === r.subject.toLowerCase() && m.examTitle.toLowerCase() === r.examTitle.toLowerCase()
+      );
+      if (idx >= 0 && !overwriteExisting) {
+        skippedCount++;
+        continue;
+      }
+      const entry = {
+        id: idx >= 0 ? db.examMarks[idx].id : `mk-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+        studentId: r.studentId,
+        regNo: r.regNo,
+        subject: r.subject,
+        examTitle: r.examTitle,
+        examType: r.examType,
+        marksObtained: r.marksObtained,
+        maxMarks: r.maxMarks,
+        recordedBy: actor?.name || 'Excel Import',
+        recordedByRole: actor?.role || 'admin',
+        updatedAt: nowIso,
+      };
+      if (idx >= 0) db.examMarks[idx] = entry;
+      else db.examMarks.unshift(entry);
+      importedCount++;
+    }
+  }
+
+  const importRecord = {
+    id: 'imp-' + Date.now(),
+    type,
+    fileName: String(fileName || 'upload.xlsx').slice(0, 120),
+    sheetName: String(sheetName || 'Sheet1').slice(0, 80),
+    importedCount,
+    skippedCount,
+    unmatchedCount: val.unmatchedRows.length,
+    errorCount: val.errorRows.length + val.duplicateRows.length,
+    importedBy: actor?.name || 'Administrator',
+    createdAt: nowIso,
+  };
+  db.academicImportHistory.unshift(importRecord);
+  if (db.academicImportHistory.length > 100) db.academicImportHistory = db.academicImportHistory.slice(0, 100);
+
+  db.academicAuditLogs.unshift({
+    id: 'aud-' + Date.now(),
+    action: type === 'attendance' ? 'EXCEL_ATTENDANCE_IMPORT' : 'EXCEL_MARKS_IMPORT',
+    targetStudentId: 'BULK',
+    targetStudentName: `${importedCount} record(s)`,
+    actorId: actor?.id || 'admin',
+    actorName: actor?.name || 'Administrator',
+    actorRole: actor?.role || 'admin',
+    summary: `Imported ${importedCount} ${type} record(s) from ${importRecord.fileName} (skipped ${skippedCount}, unmatched ${importRecord.unmatchedCount})`,
+    createdAt: nowIso,
+  });
+
+  return { ok: true, importRecord, validation: val };
+}
+
 module.exports = {
+  normalizeRegNo,
+  findStudentByRegNo,
   staffCanAccessStudent,
   computeStudentAcademicProfile,
   computeAdminAnalyticsOverview,
   generateAiAcademicReport,
+  validateExcelImportRows,
+  applyExcelImport,
 };

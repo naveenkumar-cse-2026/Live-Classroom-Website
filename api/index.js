@@ -41,6 +41,8 @@ const {
   computeStudentAcademicProfile,
   computeAdminAnalyticsOverview,
   generateAiAcademicReport,
+  validateExcelImportRows,
+  applyExcelImport,
 } = require('./academic-service');
 
 // Auto-load .env in local development if environment variables are not pre-injected
@@ -464,10 +466,12 @@ function getInitialDb() {
     notificationLogs: [],
     sentDeadlineReminders: [],
     attendanceRecords: [],
+    attendanceSummaries: {},
     examMarks: [],
     assignmentSubmissions: {},
     academicAuditLogs: [],
     academicReports: [],
+    academicImportHistory: [],
     aiConversations: [],
     aiChatThreads: [],
     aiQuizAttempts: [],
@@ -1484,10 +1488,12 @@ module.exports = async function handler(req, res) {
       body.notificationTemplates = db.notificationTemplates && typeof db.notificationTemplates === 'object' ? db.notificationTemplates : {};
       body.sentDeadlineReminders = Array.isArray(db.sentDeadlineReminders) ? db.sentDeadlineReminders : [];
       body.attendanceRecords = Array.isArray(db.attendanceRecords) ? db.attendanceRecords : [];
+      body.attendanceSummaries = db.attendanceSummaries && typeof db.attendanceSummaries === 'object' ? db.attendanceSummaries : {};
       body.examMarks = Array.isArray(db.examMarks) ? db.examMarks : [];
       body.assignmentSubmissions = db.assignmentSubmissions && typeof db.assignmentSubmissions === 'object' ? db.assignmentSubmissions : {};
       body.academicAuditLogs = Array.isArray(db.academicAuditLogs) ? db.academicAuditLogs : [];
       body.academicReports = Array.isArray(db.academicReports) ? db.academicReports : [];
+      body.academicImportHistory = Array.isArray(db.academicImportHistory) ? db.academicImportHistory : [];
       body.smsLogs = Array.isArray(db.smsLogs) ? db.smsLogs : [];
       body.personalReminders = Array.isArray(db.personalReminders) ? db.personalReminders : [];
       body.aiUsageLogs = Array.isArray(db.aiUsageLogs) ? db.aiUsageLogs : [];
@@ -2410,6 +2416,55 @@ module.exports = async function handler(req, res) {
       db.updatedAt = new Date().toISOString();
       await saveDb(db);
       return sendJson(res, 200, result);
+    }
+
+    if (reqPath === '/api/academic/import/validate' && method === 'POST') {
+      if (!session || (session.role !== 'admin' && session.role !== 'teacher')) {
+        return sendJson(res, 403, { ok: false, error: 'Only authorized Admin or Staff can validate academic Excel imports.' });
+      }
+      const type = body.type === 'marks' ? 'marks' : 'attendance';
+      const rows = Array.isArray(body.rows) ? body.rows : [];
+      if (!rows.length) return sendJson(res, 400, { ok: false, error: 'No rows provided in Excel upload.' });
+      const staffUser = session.role === 'teacher' ? (db.teachers || []).find((t) => t && t.id === session.userId) : null;
+      const result = validateExcelImportRows({ db, type, rows, staffUser });
+      return sendJson(res, 200, result);
+    }
+
+    if (reqPath === '/api/academic/import/confirm' && method === 'POST') {
+      if (!session || (session.role !== 'admin' && session.role !== 'teacher')) {
+        return sendJson(res, 403, { ok: false, error: 'Only authorized Admin or Staff can confirm academic Excel imports.' });
+      }
+      const type = body.type === 'marks' ? 'marks' : 'attendance';
+      const rows = Array.isArray(body.rows) ? body.rows : [];
+      if (!rows.length) return sendJson(res, 400, { ok: false, error: 'No rows provided for import.' });
+      const staffUser = session.role === 'teacher' ? (db.teachers || []).find((t) => t && t.id === session.userId) : null;
+      const result = applyExcelImport({
+        db,
+        type,
+        rows,
+        fileName: body.fileName,
+        sheetName: body.sheetName,
+        overwriteExisting: Boolean(body.overwriteExisting),
+        staffUser,
+        actor: { id: session.userId, name: session.name, role: session.role },
+      });
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, result);
+    }
+
+    if (reqPath === '/api/academic/settings' && method === 'POST') {
+      if (!session || session.role !== 'admin') {
+        return sendJson(res, 403, { ok: false, error: 'Administrator authentication required.' });
+      }
+      const minAtt = Math.max(0, Math.min(100, Number(body.minAttendanceWarning ?? 75)));
+      db.settings = db.settings || {};
+      db.settings.minAttendanceWarning = minAtt;
+      db.revision = (db.revision || 1) + 1;
+      db.updatedAt = new Date().toISOString();
+      await saveDb(db);
+      return sendJson(res, 200, { ok: true, minAttendanceWarning: minAtt });
     }
 
     // 15. Route Not Found

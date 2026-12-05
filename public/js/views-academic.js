@@ -16,6 +16,214 @@ let acadSortBy = 'perf_desc';
 let acadPage = 1;
 const ACAD_PAGE_SIZE = 10;
 
+function autoDetectCol(headers, patterns) {
+  for (const pat of patterns) {
+    const found = headers.find((h) => pat.test(String(h || '').trim().toLowerCase()));
+    if (found) return found;
+  }
+  return '';
+}
+
+function openExcelImportModal(importType, token, onSuccess) {
+  if (!window.XLSX) {
+    showToast('Excel parser (SheetJS) is still loading. Please try again in a moment.', 'warning');
+    return;
+  }
+  const isAtt = importType === 'attendance';
+  let workbook = null;
+  let sheetRows = [];
+  let headers = [];
+  let validatedPayload = null;
+  let fileName = '';
+
+  openModal(`
+    <div class="p-5 sm:p-6 space-y-4 max-h-[88vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div>
+          <h3 class="font-headline text-base font-bold text-[#0F172A]">${isAtt ? 'A. Upload Attendance Excel (.xlsx / .xls)' : 'B. Upload Examination Marks Excel (.xlsx / .xls)'}</h3>
+          <p class="text-[11px] text-slate-500">Select worksheet, map columns, validate Register Numbers, and preview before importing.</p>
+        </div>
+        <button type="button" data-close-modal class="text-slate-400 hover:text-[#0F172A]"><span class="material-symbols-outlined">close</span></button>
+      </div>
+
+      <div class="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-300 space-y-2 text-xs">
+        <input id="excelFileInp" type="file" accept=".xlsx,.xls" class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-[#2563EB] file:text-white file:font-semibold" />
+        <p class="text-[11px] text-slate-500">
+          ${isAtt
+            ? 'Supports daily logs (Register No, Date, Subject, Status) OR totals (Register No, Present Days, Absent Days, Working Days).'
+            : 'Supports Register No, Subject, Exam Type (Internal 1 / Internal 2 / Model / Semester / Practical), Obtained Marks, Max Marks.'}
+        </p>
+      </div>
+
+      <div id="excelConfigStep" class="hidden space-y-4 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-semibold text-slate-600 mb-1">Worksheet</label>
+            <select id="excelSheetSel" class="glass-input w-full px-3 py-2"></select>
+          </div>
+          <label class="flex items-center gap-2 pt-5 cursor-pointer">
+            <input id="excelOverwriteChk" type="checkbox" class="rounded text-[#2563EB]" />
+            <span class="font-medium text-slate-700">Overwrite existing duplicate records</span>
+          </label>
+        </div>
+
+        <div class="p-3.5 rounded-xl bg-blue-50/50 border border-blue-100 space-y-2">
+          <h4 class="font-headline font-bold text-xs text-[#0F172A]">Column Mapping</h4>
+          <div id="excelColMapGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5"></div>
+        </div>
+
+        <div class="flex justify-end gap-2">
+          <button id="excelValidateBtn" type="button" class="px-4 py-2 rounded-xl bg-[#0F172A] text-white font-semibold">Validate &amp; Preview</button>
+        </div>
+      </div>
+
+      <div id="excelPreviewStep" class="hidden space-y-3 text-xs">
+        <div id="excelSummaryBadges" class="flex flex-wrap gap-2"></div>
+        <div id="excelPreviewTable" class="max-h-56 overflow-auto rounded-xl border border-slate-200"></div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+          <button type="button" data-close-modal class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600">Cancel</button>
+          <button id="excelConfirmBtn" type="button" class="px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold disabled:opacity-40">Confirm &amp; Import to Database</button>
+        </div>
+      </div>
+    </div>
+  `, { maxWidth: 'max-w-3xl' }, (host) => {
+    const fields = isAtt
+      ? [
+          { key: 'regNo', label: 'Register Number *', pats: [/reg/, /roll/, /id/] },
+          { key: 'studentName', label: 'Student Name', pats: [/name/, /student/] },
+          { key: 'date', label: 'Date (Daily)', pats: [/date/, /day/] },
+          { key: 'subject', label: 'Subject', pats: [/subj/, /course/] },
+          { key: 'status', label: 'Status (P/A/L/H)', pats: [/stat/, /att/, /remark/] },
+          { key: 'presentDays', label: 'Present Days (Total)', pats: [/present/, /attended/] },
+          { key: 'absentDays', label: 'Absent Days (Total)', pats: [/absent/] },
+          { key: 'workingDays', label: 'Working Days (Total)', pats: [/working/, /total\s*days/, /conducted/] },
+        ]
+      : [
+          { key: 'regNo', label: 'Register Number *', pats: [/reg/, /roll/, /id/] },
+          { key: 'subject', label: 'Subject Name/Code *', pats: [/subj/, /course/] },
+          { key: 'examType', label: 'Exam Type', pats: [/type/, /exam/, /test/, /assess/] },
+          { key: 'marksObtained', label: 'Obtained Marks *', pats: [/obtain/, /mark/, /score/] },
+          { key: 'maxMarks', label: 'Maximum Marks', pats: [/max/, /total/, /out\s*of/] },
+        ];
+
+    const loadSheet = (sheetName) => {
+      const ws = workbook.Sheets[sheetName];
+      const aoa = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      headers = (aoa[0] || []).map((h) => String(h || '').trim()).filter(Boolean);
+      sheetRows = window.XLSX.utils.sheet_to_json(ws, { defval: '' });
+      const grid = host.querySelector('#excelColMapGrid');
+      grid.innerHTML = fields.map((f) => {
+        const auto = autoDetectCol(headers, f.pats);
+        return `
+          <div>
+            <label class="block text-[10px] font-semibold text-slate-600 mb-0.5">${esc(f.label)}</label>
+            <select data-map-field="${esc(f.key)}" class="glass-input w-full px-2 py-1.5 text-xs">
+              <option value="">-- Skip --</option>
+              ${headers.map((h) => `<option value="${esc(h)}" ${h === auto ? 'selected' : ''}>${esc(h)}</option>`).join('')}
+            </select>
+          </div>
+        `;
+      }).join('');
+      host.querySelector('#excelPreviewStep').classList.add('hidden');
+      validatedPayload = null;
+    };
+
+    host.querySelector('#excelFileInp').addEventListener('change', async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      fileName = f.name;
+      const buf = await f.arrayBuffer();
+      workbook = window.XLSX.read(buf, { type: 'array' });
+      const sel = host.querySelector('#excelSheetSel');
+      sel.innerHTML = workbook.SheetNames.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+      host.querySelector('#excelConfigStep').classList.remove('hidden');
+      loadSheet(workbook.SheetNames[0]);
+    });
+
+    host.querySelector('#excelSheetSel').addEventListener('change', (e) => {
+      if (workbook) loadSheet(e.target.value);
+    });
+
+    host.querySelector('#excelValidateBtn').addEventListener('click', async () => {
+      const mapping = {};
+      host.querySelectorAll('[data-map-field]').forEach((s) => {
+        if (s.value) mapping[s.dataset.mapField] = s.value;
+      });
+      const mappedRows = sheetRows.map((r) => {
+        const out = {};
+        for (const [k, col] of Object.entries(mapping)) out[k] = r[col];
+        return out;
+      });
+      const res = await fetch('/api/academic/import/validate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Token': token },
+        body: JSON.stringify({ type: importType, rows: mappedRows }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.ok) return showToast(d.error || 'Validation failed.', 'error');
+
+      validatedPayload = { mappedRows, validation: d };
+      const sum = d.summary;
+      host.querySelector('#excelSummaryBadges').innerHTML = `
+        <span class="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 font-code font-semibold">Valid: ${sum.valid}</span>
+        <span class="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 font-code font-semibold">Unmatched RegNo: ${sum.unmatched}</span>
+        <span class="px-2.5 py-1 rounded-full bg-purple-100 text-purple-700 font-code font-semibold">Duplicates: ${sum.duplicates}</span>
+        <span class="px-2.5 py-1 rounded-full bg-rose-100 text-rose-700 font-code font-semibold">Errors: ${sum.errors}</span>
+      `;
+      const previewRows = [
+        ...d.validRows.slice(0, 15).map((r) => ({ ...r, _badge: 'Matched', _cls: 'bg-emerald-100 text-emerald-700' })),
+        ...d.unmatchedRows.slice(0, 10).map((r) => ({ ...r, _badge: 'Unmatched', _cls: 'bg-amber-100 text-amber-800' })),
+        ...d.duplicateRows.slice(0, 10).map((r) => ({ ...r, _badge: 'Duplicate', _cls: 'bg-purple-100 text-purple-700' })),
+        ...d.errorRows.slice(0, 10).map((r) => ({ ...r, _badge: 'Error', _cls: 'bg-rose-100 text-rose-700' })),
+      ];
+      host.querySelector('#excelPreviewTable').innerHTML = `
+        <table class="w-full text-left border-collapse text-[11px]">
+          <thead><tr class="bg-slate-50 border-b border-slate-200 font-code text-slate-500"><th class="p-2">Row</th><th class="p-2">Reg No</th><th class="p-2">Status</th><th class="p-2">Details</th></tr></thead>
+          <tbody class="divide-y divide-slate-100">
+            ${previewRows.map((r) => `
+              <tr>
+                <td class="p-2 font-code">${r.rowNum}</td>
+                <td class="p-2 font-code font-semibold">${esc(r.regNo || '—')}</td>
+                <td class="p-2"><span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${r._cls}">${r._badge}</span></td>
+                <td class="p-2 text-slate-600">${esc(r.reason || (isAtt ? (r.mode === 'summary' ? `${r.studentName} • ${r.presentDays}/${r.workingDays} (${r.percentage}%)` : `${r.studentName} • ${r.date} • ${r.subject}: ${r.status}`) : `${r.studentName} • ${r.subject} (${r.examTitle}): ${r.marksObtained}/${r.maxMarks}`))}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+      host.querySelector('#excelPreviewStep').classList.remove('hidden');
+      host.querySelector('#excelConfirmBtn').disabled = sum.valid === 0;
+    });
+
+    host.querySelector('#excelConfirmBtn').addEventListener('click', async (e) => {
+      if (!validatedPayload) return;
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = 'Importing...';
+      const res = await fetch('/api/academic/import/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Token': token },
+        body: JSON.stringify({
+          type: importType,
+          fileName,
+          sheetName: host.querySelector('#excelSheetSel').value,
+          overwriteExisting: host.querySelector('#excelOverwriteChk').checked,
+          rows: validatedPayload.mappedRows,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.ok) {
+        btn.disabled = false;
+        btn.textContent = 'Confirm & Import to Database';
+        return showToast(d.error || 'Import failed.', 'error');
+      }
+      showToast(`Imported ${d.importRecord.importedCount} ${importType} record(s) to database!`, 'success');
+      closeModal();
+      if (typeof onSuccess === 'function') onSuccess();
+    });
+  });
+}
+
 function renderBarChart(items, labelKey, valueKey, colorHex = '#2563EB', emptyMsg = 'No recorded data yet.') {
   if (!Array.isArray(items) || items.length === 0) {
     return `<div class="p-6 text-center text-xs text-slate-400">${esc(emptyMsg)}</div>`;
@@ -246,7 +454,7 @@ export async function renderAdminAcademicAnalytics(container, mode = 'admin') {
   function renderDashboardBody() {
     const mainEl = container.querySelector('#acadAdminMain');
     if (!overviewData || !mainEl) return;
-    const { kpis, charts, students, auditLogs, classReports } = overviewData;
+    const { kpis, charts, students, auditLogs, classReports, importHistory = [], minAttendanceWarning = 75 } = overviewData;
 
     const depts = ['ALL', ...new Set(students.map((s) => s.department).filter(Boolean))];
     const q = acadSearch.toLowerCase();
@@ -381,6 +589,52 @@ export async function renderAdminAcademicAnalytics(container, mode = 'admin') {
         </div>
       </section>
 
+      <!-- Academic Data Management (Excel Upload & Settings) -->
+      <section class="admin-card p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div>
+            <h2 class="font-headline text-base font-bold text-[#0F172A]">Academic Data Management (Excel Import)</h2>
+            <p class="text-xs text-slate-500">Upload .xlsx / .xls workbooks mapped by Student Register Number with live validation &amp; preview.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="uploadAttExcelBtn" type="button" class="btn-3d px-3.5 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[16px]">upload_file</span>
+              <span>Upload Attendance Excel</span>
+            </button>
+            <button id="uploadMarksExcelBtn" type="button" class="btn-3d px-3.5 py-2 rounded-lg bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-semibold flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[16px]">table_chart</span>
+              <span>Upload Exam Marks Excel</span>
+            </button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div class="flex items-center gap-2">
+            <label class="font-semibold text-slate-600">Minimum Attendance Warning %:</label>
+            <input id="minAttWarnInp" type="number" min="0" max="100" value="${minAttendanceWarning}" class="glass-input w-20 px-2.5 py-1 font-code" />
+            <button id="saveMinAttBtn" type="button" class="px-3 py-1 rounded-lg bg-[#0F172A] text-white font-semibold">Save</button>
+          </div>
+          <span class="text-[11px] font-code text-slate-500">Recent Imports: ${importHistory.length}</span>
+        </div>
+        ${importHistory.length ? `
+          <div class="overflow-x-auto rounded-xl border border-slate-200 text-xs">
+            <table class="w-full text-left border-collapse">
+              <thead><tr class="bg-slate-50 border-b border-slate-200 font-code text-[10px] uppercase text-slate-500"><th class="p-2.5">File / Sheet</th><th class="p-2.5">Type</th><th class="p-2.5">Imported</th><th class="p-2.5">Unmatched / Skipped</th><th class="p-2.5">Date</th></tr></thead>
+              <tbody class="divide-y divide-slate-100">
+                ${importHistory.slice(0, 8).map((im) => `
+                  <tr>
+                    <td class="p-2.5 font-medium text-[#0F172A]">${esc(im.fileName)} <span class="font-code text-[10px] text-slate-400">(${esc(im.sheetName)})</span></td>
+                    <td class="p-2.5 font-code uppercase text-[#2563EB]">${esc(im.type)}</td>
+                    <td class="p-2.5 font-code font-semibold text-emerald-700">${im.importedCount}</td>
+                    <td class="p-2.5 font-code text-slate-500">${im.unmatchedCount} unmatched • ${im.skippedCount} skipped</td>
+                    <td class="p-2.5 font-code text-[10px] text-slate-400">${new Date(im.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
+      </section>
+
       <!-- Class AI Report & Audit Log -->
       <section class="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div class="admin-card p-5 space-y-2.5">
@@ -410,6 +664,19 @@ export async function renderAdminAcademicAnalytics(container, mode = 'admin') {
     mainEl.querySelector('#acadNextPage')?.addEventListener('click', () => { if (acadPage < totalPages) { acadPage++; renderDashboardBody(); } });
     mainEl.querySelectorAll('[data-open-stu]').forEach((row) => {
       row.addEventListener('click', () => openIndividualStudentAcademicModal(row.dataset.openStu, token));
+    });
+    mainEl.querySelector('#uploadAttExcelBtn')?.addEventListener('click', () => openExcelImportModal('attendance', token, loadOverview));
+    mainEl.querySelector('#uploadMarksExcelBtn')?.addEventListener('click', () => openExcelImportModal('marks', token, loadOverview));
+    mainEl.querySelector('#saveMinAttBtn')?.addEventListener('click', async () => {
+      const val = Number(mainEl.querySelector('#minAttWarnInp').value);
+      const res = await fetch('/api/academic/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Token': token },
+        body: JSON.stringify({ minAttendanceWarning: val }),
+      });
+      if (!res.ok) return showToast('Only Admin can update attendance threshold.', 'error');
+      showToast(`Low attendance warning set to ${val}%`, 'success');
+      loadOverview();
     });
   }
 
@@ -614,13 +881,23 @@ export async function renderStudentPersonalAnalytics(container) {
     const latestRep = (p.aiReports || [])[0];
 
     mainEl.innerHTML = `
-      <section class="student-card p-4 flex items-center gap-3">
-        <div class="w-12 h-12 rounded-2xl bg-[#2563EB] text-white font-headline font-bold flex items-center justify-center text-base">${esc(p.student.initials)}</div>
-        <div>
-          <h2 class="font-headline text-base font-bold text-[#1E1B4B]">${esc(p.student.name)}</h2>
-          <p class="font-code text-xs text-slate-500">${esc(p.student.regNo)} • ${esc(p.student.department || 'CSE')}</p>
+      <section class="student-card p-4 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-12 h-12 rounded-2xl bg-[#2563EB] text-white font-headline font-bold flex items-center justify-center text-base">${esc(p.student.initials)}</div>
+          <div>
+            <h2 class="font-headline text-base font-bold text-[#1E1B4B]">${esc(p.student.name)}</h2>
+            <p class="font-code text-xs text-slate-500">${esc(p.student.regNo)} • ${esc(p.student.department || 'CSE')}</p>
+          </div>
         </div>
+        ${p.lastUpdatedAt ? `<span class="font-code text-[10px] text-slate-400">Updated: ${new Date(p.lastUpdatedAt).toLocaleDateString('en-IN')}</span>` : ''}
       </section>
+
+      ${p.lowAttendanceWarning ? `
+        <div class="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
+          <span class="material-symbols-outlined text-[18px]">warning</span>
+          <span><strong>Low Attendance Warning:</strong> Your attendance (${p.attendancePercentage}%) is below the minimum ${p.minAttendanceWarning || 75}% requirement.</span>
+        </div>
+      ` : ''}
 
       <section class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
         <div class="student-card p-3.5"><span class="text-[11px] text-slate-500 block">Attendance (${p.presentDays || 0}/${p.workingDays || 0})</span><span class="font-code text-xl font-bold text-[#2563EB]">${p.attendancePercentage}%</span></div>
@@ -657,7 +934,7 @@ export async function renderStudentPersonalAnalytics(container) {
       </section>
 
       <section class="student-card p-4 space-y-2.5">
-        <h3 class="font-headline text-sm font-bold text-[#1E1B4B]">Daily Attendance History</h3>
+        <h3 class="font-headline text-sm font-bold text-[#1E1B4B]">Daily Attendance History (${p.presentDays || 0} Present • ${p.absentDays || 0} Absent • ${p.workingDays || 0} Working Days)</h3>
         <div class="max-h-52 overflow-y-auto space-y-1.5 text-xs">
           ${p.attendanceHistory.length ? p.attendanceHistory.map((r) => `
             <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50">
@@ -665,6 +942,27 @@ export async function renderStudentPersonalAnalytics(container) {
               <span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${r.status === 'Present' ? 'bg-emerald-100 text-emerald-700' : r.status === 'Late' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700'}">${esc(r.status)}</span>
             </div>
           `).join('') : '<p class="text-slate-400">No daily attendance sessions recorded yet.</p>'}
+        </div>
+      </section>
+
+      <section class="student-card p-4 space-y-2.5">
+        <h3 class="font-headline text-sm font-bold text-[#1E1B4B]">My Examination Marks History</h3>
+        <div class="overflow-x-auto rounded-xl border border-slate-200 text-xs">
+          ${p.marksHistory && p.marksHistory.length ? `
+            <table class="w-full text-left border-collapse">
+              <thead><tr class="bg-slate-50 border-b border-slate-200 font-code text-[10px] uppercase text-slate-500"><th class="p-2.5">Subject</th><th class="p-2.5">Exam Type</th><th class="p-2.5">Obtained</th><th class="p-2.5">Max</th></tr></thead>
+              <tbody class="divide-y divide-slate-100">
+                ${p.marksHistory.map((m) => `
+                  <tr>
+                    <td class="p-2.5 font-semibold text-[#1E1B4B]">${esc(m.subject)}</td>
+                    <td class="p-2.5 font-code text-[#4F46E5]">${esc(m.examType || m.examTitle)}</td>
+                    <td class="p-2.5 font-code font-bold">${m.marksObtained}</td>
+                    <td class="p-2.5 font-code text-slate-500">${m.maxMarks}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          ` : '<p class="p-4 text-slate-400">No examination marks recorded yet.</p>'}
         </div>
       </section>
 

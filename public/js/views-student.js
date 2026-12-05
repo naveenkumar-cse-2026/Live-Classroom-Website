@@ -457,6 +457,12 @@ export function renderStudentHome(container) {
       const cb = p.categoryBreakdown || {};
 
       acadHost.innerHTML = `
+        ${p.lowAttendanceWarning ? `
+          <div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
+            <span class="material-symbols-outlined text-[18px]">warning</span>
+            <span><strong>Low Attendance Warning:</strong> ${p.attendancePercentage}% is below the ${p.minAttendanceWarning || 75}% minimum.</span>
+          </div>
+        ` : ''}
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <!-- Attendance Circular Card -->
           <div class="student-card card-3d p-4 space-y-3">
