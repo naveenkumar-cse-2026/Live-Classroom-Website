@@ -14,6 +14,56 @@ function bindPasswordToggle(btn, input) {
 }
 
 /* =========================================================================
+   ANIMATED WELCOME SCREEN (#welcome)
+   ========================================================================= */
+export function renderWelcomeView(container) {
+  const { settings } = store.state;
+  container.innerHTML = `
+    <div class="min-h-screen relative overflow-hidden bg-gradient-to-br from-[#0F172A] via-[#1E1B4B] to-[#312E81] text-white flex flex-col items-center justify-center p-6">
+      <!-- Ambient Animated Background Elements -->
+      <div class="pointer-events-none absolute -top-24 -left-24 w-80 h-80 rounded-full bg-[#2563EB]/25 blur-3xl welcome-orb"></div>
+      <div class="pointer-events-none absolute -bottom-24 -right-24 w-96 h-96 rounded-full bg-[#7C3AED]/25 blur-3xl welcome-orb" style="animation-delay: 2.5s;"></div>
+
+      <div class="relative z-10 max-w-md w-full text-center space-y-6">
+        <!-- STEP 1: LOGO INTRO -->
+        <div class="relative inline-flex items-center justify-center mx-auto welcome-logo-reveal">
+          <div class="absolute inset-0 rounded-3xl bg-gradient-to-tr from-[#2563EB] to-[#7C3AED] blur-xl welcome-glow"></div>
+          <div class="relative w-24 h-24 rounded-3xl bg-gradient-to-tr from-[#2563EB] via-[#4F46E5] to-[#7C3AED] p-[3px] shadow-2xl">
+            <div class="w-full h-full rounded-[21px] bg-white flex items-center justify-center overflow-hidden">
+              ${settings.logoDataUrl
+                ? `<img src="${esc(settings.logoDataUrl)}" class="w-full h-full object-cover" alt="Live AI Classroom Logo" />`
+                : `<span class="material-symbols-outlined text-[46px] text-[#4F46E5]">school</span>`}
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-2 welcome-text-rise">
+          <p class="font-code text-[11px] tracking-[0.28em] uppercase text-blue-200 font-semibold">LIVE AI CLASSROOM</p>
+          <h1 class="font-headline text-2xl sm:text-3xl font-bold tracking-tight text-white">Your Smart Campus. One Connected Classroom.</h1>
+        </div>
+
+        <!-- STEP 2: CONTINUE SCREEN -->
+        <div id="welcomeContinueCard" class="rounded-2xl bg-white/10 backdrop-blur-xl border border-white/15 p-6 space-y-4 shadow-2xl welcome-text-rise-delay">
+          <div class="space-y-1">
+            <h2 class="font-headline text-lg font-bold text-white">Welcome to Live AI Classroom</h2>
+            <p class="text-xs text-blue-100/85">Your learning experience, simplified.</p>
+          </div>
+          <button id="welcomeContinueBtn" type="button" class="btn-3d w-full py-3 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] hover:brightness-110 text-white font-label font-semibold text-sm shadow-lg flex items-center justify-center gap-2 transition-all">
+            <span>Continue</span>
+            <span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  container.querySelector('#welcomeContinueBtn')?.addEventListener('click', () => {
+    try { localStorage.setItem('live_ai_welcome_seen', '1'); } catch {}
+    window.location.hash = '#auth';
+  });
+}
+
+/* =========================================================================
    STUDENT LOGIN & REGISTRATION (#auth)
    ========================================================================= */
 export function renderAuthView(container) {

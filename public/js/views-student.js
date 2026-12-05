@@ -394,19 +394,13 @@ export function renderStudentHome(container) {
             `;
           })()}
 
-          <!-- Official Uploaded College Timetable -->
-          ${timetableImage ? `
-            <section class="student-card p-4 space-y-3">
-              <div class="flex items-center justify-between">
-                <h2 class="font-headline text-sm font-bold text-[#1E1B4B] flex items-center gap-1.5">
-                  <span class="material-symbols-outlined text-[#4F46E5] text-[20px]">calendar_month</span>
-                  Official College Timetable
-                </h2>
-                <button id="studentZoomTtBtn" type="button" class="text-xs font-code text-[#4F46E5] font-semibold hover:underline">Full View</button>
-              </div>
-              <img id="studentTtThumb" src="${timetableImage.url || timetableImage.fallbackUrl || timetableImage.dataUrl || '/assets/college-timetable.png'}" alt="College Timetable" onerror="this.onerror=null; this.src='/assets/college-timetable.png';" class="w-full h-auto rounded-xl border border-indigo-100 cursor-pointer object-contain bg-slate-50" />
-            </section>
-          ` : ''}
+          <!-- Live Attendance & Academic Performance (Real-Time Supabase Synced) -->
+          <section id="studentLiveAcademicsHost" class="space-y-4">
+            <div class="student-card p-5 text-center text-xs text-slate-500">
+              <span class="material-symbols-outlined animate-spin text-[#4F46E5] text-[20px]">progress_activity</span>
+              <p class="mt-1">Loading live attendance &amp; marks...</p>
+            </div>
+          </section>
 
           <!-- Dynamic Timetable & Scheduled Classes Section -->
           <section id="timetableDynamicSection" class="space-y-3.5">
@@ -440,24 +434,89 @@ export function renderStudentHome(container) {
     btn.addEventListener('click', () => openLiveClassroomModal(btn.dataset.joinLive));
   });
 
-  // Attach full view timetable modal
-  const openTtFull = () => {
-    if (!timetableImage) return;
-    const ttSrc = timetableImage.url || timetableImage.fallbackUrl || timetableImage.dataUrl || '/assets/college-timetable.png';
-    openModal(`
-      <div class="rounded-2xl bg-white/92 border border-[#4A90E2]/30 overflow-hidden">
-        <div class="px-5 py-3 border-b border-glass-border flex items-center justify-between">
-          <span class="font-headline text-sm text-[#172B4D]">Official College Timetable</span>
-          <button type="button" data-close-modal class="text-[#64748B] hover:text-[#172B4D]"><span class="material-symbols-outlined">close</span></button>
+  // Live Attendance & Academic Performance Loader
+  (async () => {
+    const acadHost = container.querySelector('#studentLiveAcademicsHost');
+    const tok = store.getSession()?.token || '';
+    if (!acadHost || !tok) return;
+    try {
+      const res = await fetch(`/api/academic/me?_t=${Date.now()}`, {
+        headers: { 'X-Auth-Token': tok },
+        cache: 'no-store',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok || !data.profile) {
+        acadHost.innerHTML = `<div class="student-card p-4 text-xs text-slate-500">Unable to load live academic records right now.</div>`;
+        return;
+      }
+      const p = data.profile;
+      const attPct = Math.max(0, Math.min(100, Number(p.attendancePercentage || 0)));
+      const radius = 34;
+      const circum = 2 * Math.PI * radius;
+      const offset = circum - (attPct / 100) * circum;
+      const cb = p.categoryBreakdown || {};
+
+      acadHost.innerHTML = `
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- Attendance Circular Card -->
+          <div class="student-card card-3d p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="font-headline text-sm font-bold text-[#1E1B4B]">Live Attendance</h2>
+              <a href="#student/analytics" class="text-[11px] font-code text-[#4F46E5] hover:underline">History</a>
+            </div>
+            <div class="flex items-center gap-4">
+              <div class="relative w-20 h-20 shrink-0">
+                <svg class="w-20 h-20 -rotate-90" viewBox="0 0 80 80">
+                  <circle cx="40" cy="40" r="${radius}" fill="none" stroke="#E2E8F0" stroke-width="7"></circle>
+                  <circle cx="40" cy="40" r="${radius}" fill="none" stroke="${attPct < 75 ? '#E11D48' : '#2563EB'}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${circum.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"></circle>
+                </svg>
+                <div class="absolute inset-0 flex items-center justify-center font-code text-sm font-bold text-[#1E1B4B]">${attPct}%</div>
+              </div>
+              <div class="grid grid-cols-3 gap-2 flex-1 text-center text-xs">
+                <div class="p-2 rounded-lg bg-slate-50"><span class="text-[10px] text-slate-500 block">Working</span><span class="font-code font-bold text-[#1E1B4B]">${p.workingDays || 0}</span></div>
+                <div class="p-2 rounded-lg bg-emerald-50"><span class="text-[10px] text-emerald-700 block">Present</span><span class="font-code font-bold text-emerald-700">${p.presentDays || 0}</span></div>
+                <div class="p-2 rounded-lg bg-rose-50"><span class="text-[10px] text-rose-700 block">Absent</span><span class="font-code font-bold text-rose-700">${p.absentDays || 0}</span></div>
+              </div>
+            </div>
+            ${(p.subjectAttendance || []).length ? `
+              <div class="flex flex-wrap gap-1.5 pt-1">
+                ${p.subjectAttendance.slice(0, 4).map((sa) => `
+                  <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-[#4F46E5] font-code text-[10px] font-semibold">${esc(sa.subject)}: ${sa.percentage}%</span>
+                `).join('')}
+              </div>
+            ` : '<p class="text-[11px] text-slate-400">No subject-wise attendance sessions logged yet.</p>'}
+          </div>
+
+          <!-- Academic Performance Card -->
+          <div class="student-card card-3d p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="font-headline text-sm font-bold text-[#1E1B4B]">Academic Performance</h2>
+              <a href="#student/analytics" class="text-[11px] font-code text-[#4F46E5] hover:underline">Full Report</a>
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <div class="p-2.5 rounded-xl bg-blue-50/70 border border-blue-100">
+                <span class="text-[10px] text-slate-500 block">Average Percentage</span>
+                <span class="font-code text-base font-bold text-[#2563EB]">${p.overallPerformance !== null ? p.overallPerformance + '%' : 'N/A'}</span>
+              </div>
+              <div class="p-2.5 rounded-xl bg-purple-50/70 border border-purple-100">
+                <span class="text-[10px] text-slate-500 block">Total Marks</span>
+                <span class="font-code text-base font-bold text-[#7C3AED]">${p.totalMaxMarks > 0 ? `${p.totalMarksObtained}/${p.totalMaxMarks}` : 'N/A'}</span>
+              </div>
+            </div>
+            <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5 text-center text-[10px]">
+              <div class="p-1.5 rounded-lg bg-slate-50"><span class="text-slate-500 block">Int 1</span><span class="font-code font-bold text-[#1E1B4B]">${cb.internal1 !== null && cb.internal1 !== undefined ? cb.internal1 + '%' : '—'}</span></div>
+              <div class="p-1.5 rounded-lg bg-slate-50"><span class="text-slate-500 block">Int 2</span><span class="font-code font-bold text-[#1E1B4B]">${cb.internal2 !== null && cb.internal2 !== undefined ? cb.internal2 + '%' : '—'}</span></div>
+              <div class="p-1.5 rounded-lg bg-slate-50"><span class="text-slate-500 block">Model</span><span class="font-code font-bold text-[#1E1B4B]">${cb.modelExam !== null && cb.modelExam !== undefined ? cb.modelExam + '%' : '—'}</span></div>
+              <div class="p-1.5 rounded-lg bg-slate-50"><span class="text-slate-500 block">Assign</span><span class="font-code font-bold text-[#1E1B4B]">${cb.assignmentMarks !== null && cb.assignmentMarks !== undefined ? cb.assignmentMarks + '%' : '—'}</span></div>
+              <div class="p-1.5 rounded-lg bg-slate-50"><span class="text-slate-500 block">Pract</span><span class="font-code font-bold text-[#1E1B4B]">${cb.practicalMarks !== null && cb.practicalMarks !== undefined ? cb.practicalMarks + '%' : '—'}</span></div>
+            </div>
+          </div>
         </div>
-        <div class="p-3 max-h-[82vh] overflow-auto flex justify-center bg-[#E6F4FF]">
-          <img src="${ttSrc}" alt="Full Timetable" onerror="this.onerror=null; this.src='/assets/college-timetable.png';" class="max-w-none sm:max-w-full h-auto object-contain" />
-        </div>
-      </div>
-    `, null, 'max-w-6xl');
-  };
-  container.querySelector('#studentZoomTtBtn')?.addEventListener('click', openTtFull);
-  container.querySelector('#studentTtThumb')?.addEventListener('click', openTtFull);
+      `;
+    } catch {
+      acadHost.innerHTML = `<div class="student-card p-4 text-xs text-slate-500">Offline or unable to sync attendance &amp; marks.</div>`;
+    }
+  })();
 
   // Attach notification bell drawer (in-app notifications + notices + deadlines)
   container.querySelector('#notifBellBtn')?.addEventListener('click', () => {
@@ -1298,34 +1357,6 @@ export function renderStudentProfile(container) {
           </section>
 
           <section class="student-card p-5 space-y-4">
-            <div class="flex items-center justify-between gap-2 border-b border-indigo-100 pb-2.5">
-              <div>
-                <h3 class="font-headline text-base font-bold text-[#1E1B4B]">SMS Reminder Settings</h3>
-                <p class="text-[11px] text-slate-500">Receive real SMS alerts on your mobile even when logged out</p>
-              </div>
-              <span id="smsGatewayBadge" class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 font-code text-[10px]">Checking...</span>
-            </div>
-
-            <!-- Phone Verification (Mobile OTP Preserved) -->
-            <div class="p-3.5 rounded-xl bg-indigo-50/50 border border-indigo-100 space-y-2.5">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-xs font-semibold text-[#1E1B4B]">Registered Mobile Number (OTP Verification)</span>
-                <span id="phoneVerifiedBadge" class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${student.phoneVerified ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-800'}">
-                  ${student.phoneVerified ? 'Verified' : 'Unverified'}
-                </span>
-              </div>
-              <div class="flex flex-wrap gap-2">
-                <input id="smsPhoneInp" type="tel" value="${esc(student.phone || '')}" placeholder="+91 9876543210" class="glass-input flex-1 min-w-[160px] px-3 py-2 text-xs font-code" />
-                <button id="sendPhoneOtpBtn" type="button" class="btn-3d px-3.5 py-2 rounded-lg bg-[#4F46E5] text-white text-xs font-label font-semibold">Send OTP</button>
-              </div>
-              <div id="otpVerifyRow" class="hidden flex flex-wrap gap-2 pt-1">
-                <input id="smsOtpInp" type="text" maxlength="6" placeholder="Enter 6-digit OTP" class="glass-input flex-1 min-w-[120px] px-3 py-2 text-xs font-code" />
-                <button id="verifyPhoneOtpBtn" type="button" class="btn-3d px-3.5 py-2 rounded-lg bg-emerald-600 text-white text-xs font-label font-semibold">Verify OTP</button>
-              </div>
-            </div>
-          </section>
-
-          <section class="student-card p-5 space-y-4">
             <div class="flex items-center justify-between border-b border-indigo-100 pb-2.5">
               <div>
                 <h3 class="font-headline text-base font-bold text-[#1E1B4B]">Browser &amp; Android Push Notifications</h3>
@@ -1347,23 +1378,15 @@ export function renderStudentProfile(container) {
             </div>
           </section>
 
-          <section class="student-card p-5 space-y-4">
-            <h3 class="font-headline text-base font-bold text-[#1E1B4B] border-b border-indigo-100 pb-2.5">Update Password</h3>
-            <form id="updatePwdForm" class="space-y-3">
-              <div class="relative flex items-center">
-                <input id="curPwd" type="password" required placeholder="Current password" class="glass-input w-full pl-3.5 pr-10 py-2.5 text-xs font-code" />
-                <button type="button" data-eye-for="curPwd" class="btn-3d absolute right-2 text-slate-400 hover:text-[#1E1B4B]"><span class="material-symbols-outlined text-[18px]">visibility</span></button>
-              </div>
-              <div class="relative flex items-center">
-                <input id="newPwd" type="password" required minlength="6" placeholder="New password (min 6 chars)" class="glass-input w-full pl-3.5 pr-10 py-2.5 text-xs font-code" />
-                <button type="button" data-eye-for="newPwd" class="btn-3d absolute right-2 text-slate-400 hover:text-[#1E1B4B]"><span class="material-symbols-outlined text-[18px]">visibility</span></button>
-              </div>
-              <div class="relative flex items-center">
-                <input id="confPwd" type="password" required minlength="6" placeholder="Confirm new password" class="glass-input w-full pl-3.5 pr-10 py-2.5 text-xs font-code" />
-                <button type="button" data-eye-for="confPwd" class="btn-3d absolute right-2 text-slate-400 hover:text-[#1E1B4B]"><span class="material-symbols-outlined text-[18px]">visibility</span></button>
-              </div>
-              <button type="submit" class="btn-3d w-full py-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white font-label font-semibold text-xs shadow-sm">Update Password</button>
-            </form>
+          <section class="student-card p-4 flex items-center justify-between gap-3">
+            <div>
+              <h3 class="font-headline text-sm font-bold text-[#1E1B4B]">Account Security</h3>
+              <p class="text-[11px] text-slate-500">Change your student portal password securely.</p>
+            </div>
+            <button id="openUpdatePwdModalBtn" type="button" class="btn-3d px-4 py-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white font-label font-semibold text-xs flex items-center gap-1.5 shadow-sm shrink-0">
+              <span class="material-symbols-outlined text-[16px]">lock_reset</span>
+              <span>Update Password</span>
+            </button>
           </section>
 
           <div class="space-y-2.5">
@@ -1402,16 +1425,65 @@ export function renderStudentProfile(container) {
     reader.readAsDataURL(file);
   });
 
-  container.querySelector('#updatePwdForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const cur = container.querySelector('#curPwd').value;
-    const n1 = container.querySelector('#newPwd').value;
-    const n2 = container.querySelector('#confPwd').value;
-    if (n1 !== n2) { showToast('New passwords do not match.', 'error'); return; }
-    const res = await store.changeStudentPassword(cur, n1);
-    if (!res.ok) { showToast(res.error || 'Failed to update password.', 'error'); return; }
-    e.target.reset();
-    showToast('Password updated securely!', 'success');
+  container.querySelector('#openUpdatePwdModalBtn')?.addEventListener('click', () => {
+    openModal(`
+      <div class="p-5 sm:p-6 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <h3 class="font-headline text-base font-bold text-[#1E1B4B]">Update Password</h3>
+          <button type="button" data-close-modal class="text-slate-400 hover:text-[#1E1B4B]"><span class="material-symbols-outlined text-[18px]">close</span></button>
+        </div>
+        <div id="pwdModalErr" class="hidden p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs"></div>
+        <form id="updatePwdModalForm" class="space-y-3">
+          <div class="relative flex items-center">
+            <input id="curPwd" type="password" required placeholder="Current password" class="glass-input w-full pl-3.5 pr-10 py-2.5 text-xs font-code" />
+            <button type="button" data-modal-eye="curPwd" class="absolute right-2 text-slate-400 hover:text-[#1E1B4B]"><span class="material-symbols-outlined text-[18px]">visibility</span></button>
+          </div>
+          <div class="relative flex items-center">
+            <input id="newPwd" type="password" required minlength="6" placeholder="New password (min 6 chars)" class="glass-input w-full pl-3.5 pr-10 py-2.5 text-xs font-code" />
+            <button type="button" data-modal-eye="newPwd" class="absolute right-2 text-slate-400 hover:text-[#1E1B4B]"><span class="material-symbols-outlined text-[18px]">visibility</span></button>
+          </div>
+          <div class="relative flex items-center">
+            <input id="confPwd" type="password" required minlength="6" placeholder="Confirm new password" class="glass-input w-full pl-3.5 pr-10 py-2.5 text-xs font-code" />
+            <button type="button" data-modal-eye="confPwd" class="absolute right-2 text-slate-400 hover:text-[#1E1B4B]"><span class="material-symbols-outlined text-[18px]">visibility</span></button>
+          </div>
+          <div class="flex justify-end gap-2 pt-2">
+            <button type="button" data-close-modal class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600">Cancel</button>
+            <button type="submit" id="savePwdBtn" class="px-4 py-2 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white text-xs font-semibold">Save Changes</button>
+          </div>
+        </form>
+      </div>
+    `, { maxWidth: 'max-w-md' }, (host) => {
+      host.querySelectorAll('[data-modal-eye]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const inp = host.querySelector(`#${btn.dataset.modalEye}`);
+          if (!inp) return;
+          const show = inp.type === 'password';
+          inp.type = show ? 'text' : 'password';
+          btn.querySelector('.material-symbols-outlined').textContent = show ? 'visibility_off' : 'visibility';
+        });
+      });
+      host.querySelector('#updatePwdModalForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const errEl = host.querySelector('#pwdModalErr');
+        const cur = host.querySelector('#curPwd').value;
+        const n1 = host.querySelector('#newPwd').value;
+        const n2 = host.querySelector('#confPwd').value;
+        const showErr = (m) => { errEl.textContent = m; errEl.classList.remove('hidden'); };
+        if (n1.length < 6) return showErr('New password must be at least 6 characters.');
+        if (n1 !== n2) return showErr('New password and confirmation do not match.');
+        const btn = host.querySelector('#savePwdBtn');
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
+        const res = await store.changeStudentPassword(cur, n1);
+        if (!res.ok) {
+          btn.disabled = false;
+          btn.textContent = 'Save Changes';
+          return showErr(res.error || 'Failed to update password.');
+        }
+        closeModal();
+        showToast('Password updated securely!', 'success');
+      });
+    });
   });
 
   container.querySelector('#studentSignOutBtn').addEventListener('click', async () => {
@@ -1458,35 +1530,5 @@ export function renderStudentProfile(container) {
   container.querySelector('#disablePushBtn')?.addEventListener('click', async () => {
     await disableWebPushNotifications(stuToken);
     await refreshPushStatusUi();
-  });
-  container.querySelector('#sendPhoneOtpBtn')?.addEventListener('click', async () => {
-    const phone = container.querySelector('#smsPhoneInp')?.value.trim();
-    if (!phone) { showToast('Enter a valid mobile number.', 'warning'); return; }
-    const res = await fetch('/api/sms/phone/send-otp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Auth-Token': stuToken },
-      body: JSON.stringify({ phone }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) {
-      showToast(data.error || 'Failed to send OTP SMS.', 'error');
-      return;
-    }
-    container.querySelector('#otpVerifyRow')?.classList.remove('hidden');
-    showToast('Verification OTP sent to your mobile!', 'success');
-  });
-
-  container.querySelector('#verifyPhoneOtpBtn')?.addEventListener('click', async () => {
-    const otp = container.querySelector('#smsOtpInp')?.value.trim();
-    if (!otp) { showToast('Enter the 6-digit OTP.', 'warning'); return; }
-    const res = await fetch('/api/sms/phone/verify-otp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Auth-Token': stuToken },
-      body: JSON.stringify({ otp }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) { showToast(data.error || 'Invalid OTP.', 'error'); return; }
-    showToast('Mobile number verified!', 'success');
-    await store._refreshFromServer({ silent: false });
   });
 }

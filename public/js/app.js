@@ -1,6 +1,6 @@
 import { store } from './store.js';
 import { esc, showToast, init3DTilt } from './ui.js';
-import { renderAuthView, renderAdminLoginView } from './views-auth.js';
+import { renderAuthView, renderAdminLoginView, renderWelcomeView } from './views-auth.js';
 import {
   renderStudentHome,
   renderStudyVault,
@@ -23,6 +23,7 @@ import {
 } from './views-academic.js';
 
 const ROUTES = {
+  'welcome': renderWelcomeView,
   'auth': renderAuthView,
   'admin/login': renderAdminLoginView,
   'student/home': renderStudentHome,
@@ -159,9 +160,21 @@ store.subscribe((_state, remoteNote) => {
 });
 
 (async function bootstrap() {
-  if (!window.location.hash) {
-    window.history.replaceState(null, '', '#auth');
-  }
   await store.init();
+  const hasStudent = Boolean(store.getSession()?.token);
+  const hasStaffOrAdmin = store.isStaffAuthenticated();
+  const adminSess = store.getAdminSession();
+  const rawHash = window.location.hash || '';
+
+  if (hasStudent && (!rawHash || rawHash === '#welcome' || rawHash === '#auth')) {
+    window.history.replaceState(null, '', '#student/home');
+  } else if (hasStaffOrAdmin && (!rawHash || rawHash === '#welcome' || rawHash === '#auth' || rawHash === '#admin/login')) {
+    const dest = adminSess?.role === 'teacher' ? '#staff/dashboard' : '#admin/dashboard';
+    window.history.replaceState(null, '', dest);
+  } else if (!rawHash) {
+    let welcomeSeen = false;
+    try { welcomeSeen = localStorage.getItem('live_ai_welcome_seen') === '1'; } catch {}
+    window.history.replaceState(null, '', welcomeSeen ? '#auth' : '#welcome');
+  }
   renderCurrentRoute();
 })();

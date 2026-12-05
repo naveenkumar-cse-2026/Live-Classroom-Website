@@ -58,11 +58,28 @@ function computeStudentAcademicProfile(db, student) {
     .filter((r) => r && r.studentId === student.id)
     .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
 
+  const workingDays = attAll.length;
+  const presentDays = attAll.filter((r) => r.status === 'Present' || r.status === 'Late').length;
+  const absentDays = attAll.filter((r) => r.status === 'Absent').length;
   let attendancePercentage = Number(student.attendance ?? 0);
-  if (attAll.length > 0) {
-    const presentCount = attAll.filter((r) => r.status === 'Present' || r.status === 'Late').length;
-    attendancePercentage = Math.round((presentCount / attAll.length) * 100);
+  if (workingDays > 0) {
+    attendancePercentage = Math.round((presentDays / workingDays) * 100);
   }
+
+  const subjAttMap = new Map();
+  for (const r of attAll) {
+    const subj = String(r.subject || 'General').trim();
+    if (!subjAttMap.has(subj)) subjAttMap.set(subj, { subject: subj, present: 0, total: 0 });
+    const entry = subjAttMap.get(subj);
+    entry.total += 1;
+    if (r.status === 'Present' || r.status === 'Late') entry.present += 1;
+  }
+  const subjectAttendance = [...subjAttMap.values()].map((s) => ({
+    subject: s.subject,
+    present: s.present,
+    total: s.total,
+    percentage: Math.round((s.present / s.total) * 100),
+  }));
 
   const marksAll = (Array.isArray(db.examMarks) ? db.examMarks : [])
     .filter((m) => m && m.studentId === student.id)
@@ -124,6 +141,26 @@ function computeStudentAcademicProfile(db, student) {
   const completedCount = assignments.filter((a) => a.status === 'Graded' || a.status === 'Submitted' || a.status === 'Completed').length;
   const assignmentCompletion = assignments.length > 0 ? Math.round((completedCount / assignments.length) * 100) : null;
 
+  const avgForMatcher = (matcherFn) => {
+    const matched = marksAll.filter(matcherFn);
+    if (!matched.length) return null;
+    const obt = matched.reduce((acc, m) => acc + Math.max(0, Number(m.marksObtained) || 0), 0);
+    const max = matched.reduce((acc, m) => acc + Math.max(1, Number(m.maxMarks) || 100), 0);
+    return max > 0 ? Math.round((obt / max) * 100) : null;
+  };
+  const gradedAsgs = assignments.filter((a) => a.score !== null && a.score !== undefined);
+  const assignmentMarksAvg = gradedAsgs.length > 0
+    ? Math.round((gradedAsgs.reduce((acc, a) => acc + (Number(a.score) || 0), 0) / gradedAsgs.reduce((acc, a) => acc + (Number(a.points) || 100), 0)) * 100)
+    : avgForMatcher((m) => String(m.examType || '').toLowerCase().includes('assignment'));
+
+  const categoryBreakdown = {
+    internal1: avgForMatcher((m) => /internal\s*(assessment)?\s*1/i.test(`${m.examType} ${m.examTitle}`)),
+    internal2: avgForMatcher((m) => /internal\s*(assessment)?\s*2/i.test(`${m.examType} ${m.examTitle}`)),
+    modelExam: avgForMatcher((m) => /model/i.test(`${m.examType} ${m.examTitle}`)),
+    assignmentMarks: assignmentMarksAvg,
+    practicalMarks: avgForMatcher((m) => /practical|lab/i.test(`${m.examType} ${m.examTitle}`)),
+  };
+
   const reports = (Array.isArray(db.academicReports) ? db.academicReports : [])
     .filter((r) => r && r.scope === 'student' && r.targetId === student.id)
     .slice(0, 5);
@@ -149,10 +186,17 @@ function computeStudentAcademicProfile(db, student) {
       status: student.status || 'Active',
     },
     attendancePercentage,
+    workingDays,
+    presentDays,
+    absentDays,
+    subjectAttendance,
     attendanceRecordCount: attAll.length,
     attendanceHistory: attAll.slice(0, 60),
     overallPerformance,
+    totalMarksObtained: totalObtained,
+    totalMaxMarks: totalMax,
     internalAverage,
+    categoryBreakdown,
     marksRecordCount: marksAll.length,
     marksHistory: marksAll.slice(0, 60),
     subjectMarks,

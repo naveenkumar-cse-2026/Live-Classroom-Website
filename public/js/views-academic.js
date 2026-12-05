@@ -416,44 +416,64 @@ export async function renderAdminAcademicAnalytics(container, mode = 'admin') {
   container.querySelector('#openMarkAttBtn')?.addEventListener('click', () => {
     const list = overviewData?.students || [];
     if (!list.length) return showToast('No students available in your scope.', 'warning');
+    const classes = ['ALL', ...new Set(list.map((s) => s.department).filter(Boolean))];
     openModal(`
       <div class="p-6 space-y-4">
         <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-          <h3 class="font-headline font-bold text-base text-[#0F172A]">Record Student Attendance</h3>
+          <h3 class="font-headline font-bold text-base text-[#0F172A]">Mark Class Attendance</h3>
           <button type="button" data-close-modal class="text-slate-400"><span class="material-symbols-outlined">close</span></button>
         </div>
         <form id="attForm" class="space-y-3 text-xs">
-          <div class="grid grid-cols-2 gap-2">
-            <input id="attDate" type="date" required value="${new Date().toISOString().slice(0, 10)}" class="glass-input px-3 py-2 font-code" />
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select id="attClassSel" class="glass-input px-2.5 py-2">
+              ${classes.map((c) => `<option value="${esc(c)}">${esc(c === 'ALL' ? 'All Classes' : c)}</option>`).join('')}
+            </select>
             <input id="attSubj" type="text" required placeholder="Subject (e.g. Data Structures)" class="glass-input px-3 py-2" />
+            <input id="attDate" type="date" required value="${new Date().toISOString().slice(0, 10)}" class="glass-input px-3 py-2 font-code" />
           </div>
-          <select id="attStu" class="glass-input w-full px-3 py-2">
-            ${list.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.regNo)})</option>`).join('')}
-          </select>
-          <select id="attStatus" class="glass-input w-full px-3 py-2">
-            <option value="Present">Present</option>
-            <option value="Absent">Absent</option>
-            <option value="Late">Late</option>
-          </select>
+          <div id="attBulkList" class="max-h-60 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/60"></div>
           <button type="submit" class="w-full py-2.5 rounded-xl bg-[#2563EB] text-white font-semibold">Save Official Attendance</button>
         </form>
       </div>
-    `, { maxWidth: 'max-w-md' }, (host) => {
+    `, { maxWidth: 'max-w-xl' }, (host) => {
+      const renderRows = () => {
+        const cls = host.querySelector('#attClassSel').value;
+        const filtered = list.filter((s) => cls === 'ALL' || s.department === cls);
+        host.querySelector('#attBulkList').innerHTML = filtered.map((s) => `
+          <div class="p-2.5 flex items-center justify-between gap-2 bg-white">
+            <div class="min-w-0">
+              <div class="font-semibold text-[#0F172A] truncate">${esc(s.name)}</div>
+              <div class="font-code text-[10px] text-slate-500">${esc(s.regNo)} • ${esc(s.department || 'N/A')}</div>
+            </div>
+            <select data-att-stu="${esc(s.id)}" class="glass-input px-2.5 py-1 text-xs font-code">
+              <option value="Present" selected>Present</option>
+              <option value="Absent">Absent</option>
+              <option value="Late">Late</option>
+            </select>
+          </div>
+        `).join('') || '<p class="p-4 text-center text-slate-400">No students in this class.</p>';
+      };
+      renderRows();
+      host.querySelector('#attClassSel').addEventListener('change', renderRows);
       host.querySelector('#attForm').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const entries = [...host.querySelectorAll('[data-att-stu]')].map((sel) => ({
+          studentId: sel.dataset.attStu,
+          status: sel.value,
+        }));
+        if (!entries.length) return showToast('No students selected.', 'warning');
         const res = await fetch('/api/academic/attendance', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Auth-Token': token },
           body: JSON.stringify({
             date: host.querySelector('#attDate').value,
             subject: host.querySelector('#attSubj').value.trim(),
-            studentId: host.querySelector('#attStu').value,
-            status: host.querySelector('#attStatus').value,
+            entries,
           }),
         });
         const d = await res.json().catch(() => ({}));
         if (!res.ok || !d.ok) return showToast(d.error || 'Failed to save attendance.', 'error');
-        showToast('Attendance recorded & audited!', 'success');
+        showToast(`Attendance saved for ${d.updatedCount} student(s)!`, 'success');
         closeModal();
         loadOverview();
       });
@@ -463,25 +483,32 @@ export async function renderAdminAcademicAnalytics(container, mode = 'admin') {
   container.querySelector('#openEnterMarksBtn')?.addEventListener('click', () => {
     const list = overviewData?.students || [];
     if (!list.length) return showToast('No students available in your scope.', 'warning');
+    const classes = ['ALL', ...new Set(list.map((s) => s.department).filter(Boolean))];
     openModal(`
       <div class="p-6 space-y-4">
         <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-          <h3 class="font-headline font-bold text-base text-[#0F172A]">Enter Examination / Internal Marks</h3>
+          <h3 class="font-headline font-bold text-base text-[#0F172A]">Enter / Edit Examination Marks</h3>
           <button type="button" data-close-modal class="text-slate-400"><span class="material-symbols-outlined">close</span></button>
         </div>
         <form id="marksForm" class="space-y-3 text-xs">
-          <select id="mkStu" class="glass-input w-full px-3 py-2">
-            ${list.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.regNo)})</option>`).join('')}
-          </select>
+          <div class="grid grid-cols-2 gap-2">
+            <select id="mkClassSel" class="glass-input px-2.5 py-2">
+              ${classes.map((c) => `<option value="${esc(c)}">${esc(c === 'ALL' ? 'All Classes' : c)}</option>`).join('')}
+            </select>
+            <select id="mkStu" class="glass-input px-2.5 py-2"></select>
+          </div>
           <div class="grid grid-cols-2 gap-2">
             <input id="mkSubj" type="text" required placeholder="Subject" class="glass-input px-3 py-2" />
             <select id="mkType" class="glass-input px-3 py-2">
-              <option value="Internal">Internal Assessment</option>
-              <option value="Semester">Semester Exam</option>
-              <option value="Assessment">Lab / Practical</option>
+              <option value="Internal Assessment 1">Internal Assessment 1</option>
+              <option value="Internal Assessment 2">Internal Assessment 2</option>
+              <option value="Model Examination">Model Examination</option>
+              <option value="Assignment Marks">Assignment Marks</option>
+              <option value="Practical Marks">Practical Marks</option>
+              <option value="Semester Exam">Semester Exam</option>
             </select>
           </div>
-          <input id="mkExamTitle" type="text" required placeholder="Exam Title (e.g. Internal Test 1)" class="glass-input w-full px-3 py-2" />
+          <input id="mkExamTitle" type="text" required value="Internal Assessment 1" placeholder="Exam Title" class="glass-input w-full px-3 py-2" />
           <div class="grid grid-cols-2 gap-2">
             <input id="mkObt" type="number" min="0" required placeholder="Marks Obtained" class="glass-input px-3 py-2 font-code" />
             <input id="mkMax" type="number" min="1" value="100" required placeholder="Max Marks" class="glass-input px-3 py-2 font-code" />
@@ -490,6 +517,16 @@ export async function renderAdminAcademicAnalytics(container, mode = 'admin') {
         </form>
       </div>
     `, { maxWidth: 'max-w-md' }, (host) => {
+      const populateStudents = () => {
+        const cls = host.querySelector('#mkClassSel').value;
+        const filtered = list.filter((s) => cls === 'ALL' || s.department === cls);
+        host.querySelector('#mkStu').innerHTML = filtered.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.regNo)})</option>`).join('');
+      };
+      populateStudents();
+      host.querySelector('#mkClassSel').addEventListener('change', populateStudents);
+      host.querySelector('#mkType').addEventListener('change', (ev) => {
+        host.querySelector('#mkExamTitle').value = ev.target.value;
+      });
       host.querySelector('#marksForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const res = await fetch('/api/academic/marks', {
@@ -586,10 +623,26 @@ export async function renderStudentPersonalAnalytics(container) {
       </section>
 
       <section class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-        <div class="student-card p-3.5"><span class="text-[11px] text-slate-500 block">Attendance</span><span class="font-code text-xl font-bold text-[#2563EB]">${p.attendancePercentage}%</span></div>
+        <div class="student-card p-3.5"><span class="text-[11px] text-slate-500 block">Attendance (${p.presentDays || 0}/${p.workingDays || 0})</span><span class="font-code text-xl font-bold text-[#2563EB]">${p.attendancePercentage}%</span></div>
         <div class="student-card p-3.5"><span class="text-[11px] text-slate-500 block">Overall Marks</span><span class="font-code text-xl font-bold text-emerald-600">${p.overallPerformance !== null ? p.overallPerformance + '%' : 'N/A'}</span></div>
-        <div class="student-card p-3.5"><span class="text-[11px] text-slate-500 block">Internal Avg</span><span class="font-code text-xl font-bold text-[#7C3AED]">${p.internalAverage !== null ? p.internalAverage + '%' : 'N/A'}</span></div>
+        <div class="student-card p-3.5"><span class="text-[11px] text-slate-500 block">Total Marks</span><span class="font-code text-xl font-bold text-[#7C3AED]">${p.totalMaxMarks > 0 ? `${p.totalMarksObtained}/${p.totalMaxMarks}` : 'N/A'}</span></div>
         <div class="student-card p-3.5"><span class="text-[11px] text-slate-500 block">Assignments</span><span class="font-code text-xl font-bold text-amber-600">${p.assignmentStats.completed}/${p.assignmentStats.total}</span></div>
+      </section>
+
+      <section class="student-card p-4 space-y-2.5">
+        <h3 class="font-headline text-sm font-bold text-[#1E1B4B]">Assessment &amp; Examination Breakdown</h3>
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center text-xs">
+          <div class="p-2.5 rounded-xl bg-slate-50"><span class="text-[10px] text-slate-500 block">Internal 1</span><span class="font-code font-bold text-[#1E1B4B]">${p.categoryBreakdown?.internal1 !== null && p.categoryBreakdown?.internal1 !== undefined ? p.categoryBreakdown.internal1 + '%' : 'N/A'}</span></div>
+          <div class="p-2.5 rounded-xl bg-slate-50"><span class="text-[10px] text-slate-500 block">Internal 2</span><span class="font-code font-bold text-[#1E1B4B]">${p.categoryBreakdown?.internal2 !== null && p.categoryBreakdown?.internal2 !== undefined ? p.categoryBreakdown.internal2 + '%' : 'N/A'}</span></div>
+          <div class="p-2.5 rounded-xl bg-slate-50"><span class="text-[10px] text-slate-500 block">Model Exam</span><span class="font-code font-bold text-[#1E1B4B]">${p.categoryBreakdown?.modelExam !== null && p.categoryBreakdown?.modelExam !== undefined ? p.categoryBreakdown.modelExam + '%' : 'N/A'}</span></div>
+          <div class="p-2.5 rounded-xl bg-slate-50"><span class="text-[10px] text-slate-500 block">Assignments</span><span class="font-code font-bold text-[#1E1B4B]">${p.categoryBreakdown?.assignmentMarks !== null && p.categoryBreakdown?.assignmentMarks !== undefined ? p.categoryBreakdown.assignmentMarks + '%' : 'N/A'}</span></div>
+          <div class="p-2.5 rounded-xl bg-slate-50"><span class="text-[10px] text-slate-500 block">Practical</span><span class="font-code font-bold text-[#1E1B4B]">${p.categoryBreakdown?.practicalMarks !== null && p.categoryBreakdown?.practicalMarks !== undefined ? p.categoryBreakdown.practicalMarks + '%' : 'N/A'}</span></div>
+        </div>
+      </section>
+
+      <section class="student-card p-4 space-y-2.5">
+        <h3 class="font-headline text-sm font-bold text-[#1E1B4B]">Subject-Wise Attendance</h3>
+        ${renderBarChart(p.subjectAttendance || [], 'subject', 'percentage', '#0EA5E9', 'No subject-wise attendance sessions logged yet.')}
       </section>
 
       <section class="grid grid-cols-1 md:grid-cols-2 gap-4">

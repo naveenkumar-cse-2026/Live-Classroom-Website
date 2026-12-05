@@ -285,6 +285,43 @@
   }
 }
 
+/* =========================================================================
+   ANIMATED WELCOME SCREEN (LIGHTWEIGHT CSS MOTION GRAPHICS)
+   ========================================================================= */
+@keyframes welcomeLogoReveal {
+  0% { opacity: 0; transform: scale(0.78) translateY(14px); filter: blur(6px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); filter: blur(0); }
+}
+@keyframes welcomeTextRise {
+  0% { opacity: 0; transform: translateY(16px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes welcomeGlowPulse {
+  0%, 100% { transform: scale(1); opacity: 0.55; }
+  50% { transform: scale(1.12); opacity: 0.85; }
+}
+@keyframes welcomeFloatOrb {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(18px, -16px) scale(1.06); }
+}
+.welcome-logo-reveal {
+  animation: welcomeLogoReveal 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.welcome-text-rise {
+  opacity: 0;
+  animation: welcomeTextRise 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.35s forwards;
+}
+.welcome-text-rise-delay {
+  opacity: 0;
+  animation: welcomeTextRise 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.65s forwards;
+}
+.welcome-glow {
+  animation: welcomeGlowPulse 3.2s ease-in-out infinite;
+}
+.welcome-orb {
+  animation: welcomeFloatOrb 7s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -296,4 +333,41 @@
   .card-3d {
     transform: none !important;
   }
+}
+
+/* =========================================================================
+   ANIMATED WELCOME SCREEN (LIGHTWEIGHT CSS MOTION GRAPHICS)
+   ========================================================================= */
+@keyframes welcomeLogoReveal {
+  0% { opacity: 0; transform: scale(0.78) translateY(14px); filter: blur(6px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); filter: blur(0); }
+}
+@keyframes welcomeTextRise {
+  0% { opacity: 0; transform: translateY(16px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes welcomeGlowPulse {
+  0%, 100% { transform: scale(1); opacity: 0.55; }
+  50% { transform: scale(1.12); opacity: 0.85; }
+}
+@keyframes welcomeFloatOrb {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(18px, -16px) scale(1.06); }
+}
+.welcome-logo-reveal {
+  animation: welcomeLogoReveal 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.welcome-text-rise {
+  opacity: 0;
+  animation: welcomeTextRise 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.35s forwards;
+}
+.welcome-text-rise-delay {
+  opacity: 0;
+  animation: welcomeTextRise 0.7s cubic-bezier(0.22, 1, 0.36, 1) 0.65s forwards;
+}
+.welcome-glow {
+  animation: welcomeGlowPulse 3.2s ease-in-out infinite;
+}
+.welcome-orb {
+  animation: welcomeFloatOrb 7s ease-in-out infinite;
 }
