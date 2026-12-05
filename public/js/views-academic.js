@@ -348,10 +348,10 @@ function openIndividualStudentAcademicModal(studentId, token) {
               <div class="max-h-40 overflow-y-auto space-y-1.5">
                 ${p.attendanceHistory.length ? p.attendanceHistory.slice(0, 12).map((r) => `
                   <div class="flex items-center justify-between p-2 rounded-lg bg-slate-50">
-                    <span class="font-code">${esc(r.date)} • ${esc(r.subject)}</span>
-                    <span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${r.status === 'Present' ? 'bg-emerald-100 text-emerald-700' : r.status === 'Late' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700'}">${esc(r.status)}</span>
+                    <span class="font-code">${esc(r.date)}</span>
+                    <span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${r.status === 'PRESENT' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">${esc(r.status)}</span>
                   </div>
-                `).join('') : '<p class="text-slate-400">No attendance sessions logged.</p>'}
+                `).join('') : '<p class="text-slate-400">No daily attendance records logged.</p>'}
               </div>
             </div>
             <div class="p-4 rounded-xl border border-slate-200 space-y-2">
@@ -701,70 +701,163 @@ export async function renderAdminAcademicAnalytics(container, mode = 'admin') {
   }
 
   container.querySelector('#openMarkAttBtn')?.addEventListener('click', () => {
-    const list = overviewData?.students || [];
-    if (!list.length) return showToast('No students available in your scope.', 'warning');
-    const classes = ['ALL', ...new Set(list.map((s) => s.department).filter(Boolean))];
+    const todayIST = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    let curDate = todayIST;
+    let curClass = 'ALL';
+    let curSection = 'ALL';
+    let curStatus = 'ALL';
+    let curSearch = '';
+    let localDraft = {}; // { [studentId]: 'PRESENT' | 'ABSENT' }
+
     openModal(`
-      <div class="p-6 space-y-4">
+      <div class="rounded-2xl bg-white border border-slate-200 shadow-2xl p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
         <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-          <h3 class="font-headline font-bold text-base text-[#0F172A]">Mark Class Attendance</h3>
-          <button type="button" data-close-modal class="text-slate-400"><span class="material-symbols-outlined">close</span></button>
+          <div>
+            <h3 class="font-headline font-bold text-base text-[#0F172A]">Daily Attendance Register</h3>
+            <p class="text-[11px] text-slate-500">1 official record per student per day • Auto-publishes to students at 9:00 AM IST</p>
+          </div>
+          <button type="button" data-close-modal class="text-slate-400 hover:text-[#0F172A]"><span class="material-symbols-outlined">close</span></button>
         </div>
-        <form id="attForm" class="space-y-3 text-xs">
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <select id="attClassSel" class="glass-input px-2.5 py-2">
-              ${classes.map((c) => `<option value="${esc(c)}">${esc(c === 'ALL' ? 'All Classes' : c)}</option>`).join('')}
-            </select>
-            <input id="attSubj" type="text" required placeholder="Subject (e.g. Data Structures)" class="glass-input px-3 py-2" />
-            <input id="attDate" type="date" required value="${new Date().toISOString().slice(0, 10)}" class="glass-input px-3 py-2 font-code" />
+
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+          <input id="daDateInp" type="date" value="${curDate}" class="glass-input px-2.5 py-2 font-code" />
+          <select id="daClassSel" class="glass-input px-2.5 py-2"><option value="ALL">All Classes</option></select>
+          <select id="daSecSel" class="glass-input px-2.5 py-2"><option value="ALL">All Sections</option></select>
+          <select id="daStatSel" class="glass-input px-2.5 py-2">
+            <option value="ALL">All Status</option>
+            <option value="PRESENT">Present</option>
+            <option value="ABSENT">Absent</option>
+            <option value="NOT_MARKED">Not Marked</option>
+          </select>
+          <input id="daSearchInp" type="search" placeholder="Search name/reg..." class="glass-input px-2.5 py-2" />
+        </div>
+
+        <div id="daSummaryGrid" class="grid grid-cols-4 gap-2 text-center text-xs"></div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex gap-2">
+            <button id="daAllPresBtn" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold hover:bg-emerald-100">Mark All Present</button>
+            <button id="daAllAbsBtn" type="button" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-semibold hover:bg-rose-100">Mark All Absent</button>
           </div>
-          <div id="attBulkList" class="max-h-60 overflow-y-auto divide-y divide-slate-100 rounded-xl border border-slate-200 bg-slate-50/60"></div>
-          <button type="submit" class="w-full py-2.5 rounded-xl bg-[#2563EB] text-white font-semibold">Save Official Attendance</button>
-        </form>
+          <span id="daPublishHint" class="font-code text-[10px] text-slate-500"></span>
+        </div>
+
+        <div id="daTableHost" class="max-h-64 overflow-y-auto rounded-xl border border-slate-200 divide-y divide-slate-100 text-xs">
+          <p class="p-4 text-center text-slate-400">Loading students...</p>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+          <button type="button" data-close-modal class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600">Cancel</button>
+          <button id="daSaveBtn" type="button" class="px-5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold">Save Attendance</button>
+        </div>
       </div>
-    `, { maxWidth: 'max-w-xl' }, (host) => {
-      const renderRows = () => {
-        const cls = host.querySelector('#attClassSel').value;
-        const filtered = list.filter((s) => cls === 'ALL' || s.department === cls);
-        host.querySelector('#attBulkList').innerHTML = filtered.map((s) => `
-          <div class="p-2.5 flex items-center justify-between gap-2 bg-white">
-            <div class="min-w-0">
-              <div class="font-semibold text-[#0F172A] truncate">${esc(s.name)}</div>
-              <div class="font-code text-[10px] text-slate-500">${esc(s.regNo)} • ${esc(s.department || 'N/A')}</div>
+    `, (host) => {
+      let currentRows = [];
+
+      const renderSheet = () => {
+        const tableHost = host.querySelector('#daTableHost');
+        const sumHost = host.querySelector('#daSummaryGrid');
+        const pres = currentRows.filter((r) => (localDraft[r.studentId] || r.status) === 'PRESENT').length;
+        const abs = currentRows.filter((r) => (localDraft[r.studentId] || r.status) === 'ABSENT').length;
+        const tot = currentRows.length;
+        const pct = (pres + abs) > 0 ? Math.round((pres / (pres + abs)) * 100) : 0;
+
+        sumHost.innerHTML = `
+          <div class="p-2 rounded-lg bg-slate-50 border border-slate-200"><span class="text-[10px] text-slate-500 block">Total</span><span class="font-code font-bold text-[#0F172A]">${tot}</span></div>
+          <div class="p-2 rounded-lg bg-emerald-50 border border-emerald-200"><span class="text-[10px] text-emerald-700 block">Present</span><span class="font-code font-bold text-emerald-700">${pres}</span></div>
+          <div class="p-2 rounded-lg bg-rose-50 border border-rose-200"><span class="text-[10px] text-rose-700 block">Absent</span><span class="font-code font-bold text-rose-700">${abs}</span></div>
+          <div class="p-2 rounded-lg bg-blue-50 border border-blue-200"><span class="text-[10px] text-[#2563EB] block">Rate</span><span class="font-code font-bold text-[#2563EB]">${pct}%</span></div>
+        `;
+
+        tableHost.innerHTML = currentRows.length ? currentRows.map((r) => {
+          const st = localDraft[r.studentId] || r.status;
+          return `
+            <div class="p-2.5 flex items-center justify-between gap-2 bg-white">
+              <div class="min-w-0">
+                <div class="font-semibold text-[#0F172A] truncate">${esc(r.name)}</div>
+                <div class="font-code text-[10px] text-slate-500">${esc(r.regNo)} • ${esc(r.className || 'N/A')} ${r.section ? '• ' + esc(r.section) : ''}</div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" data-da-set="${esc(r.studentId)}" data-da-val="PRESENT" class="px-2.5 py-1 rounded-lg font-code text-[10px] font-semibold border transition-colors ${st === 'PRESENT' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-emerald-50'}">PRESENT</button>
+                <button type="button" data-da-set="${esc(r.studentId)}" data-da-val="ABSENT" class="px-2.5 py-1 rounded-lg font-code text-[10px] font-semibold border transition-colors ${st === 'ABSENT' ? 'bg-rose-600 text-white border-rose-600' : 'bg-white text-slate-600 border-slate-200 hover:bg-rose-50'}">ABSENT</button>
+              </div>
             </div>
-            <select data-att-stu="${esc(s.id)}" class="glass-input px-2.5 py-1 text-xs font-code">
-              <option value="Present" selected>Present</option>
-              <option value="Absent">Absent</option>
-              <option value="Late">Late</option>
-            </select>
-          </div>
-        `).join('') || '<p class="p-4 text-center text-slate-400">No students in this class.</p>';
+          `;
+        }).join('') : '<p class="p-6 text-center text-slate-400">No students match the selected class/section.</p>';
+
+        tableHost.querySelectorAll('[data-da-set]').forEach((b) => {
+          b.addEventListener('click', () => {
+            localDraft[b.dataset.daSet] = b.dataset.daVal;
+            renderSheet();
+          });
+        });
       };
-      renderRows();
-      host.querySelector('#attClassSel').addEventListener('change', renderRows);
-      host.querySelector('#attForm').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const entries = [...host.querySelectorAll('[data-att-stu]')].map((sel) => ({
-          studentId: sel.dataset.attStu,
-          status: sel.value,
-        }));
-        if (!entries.length) return showToast('No students selected.', 'warning');
+
+      const fetchSheet = async () => {
+        const qs = new URLSearchParams({
+          date: curDate,
+          className: curClass,
+          section: curSection,
+          status: curStatus,
+          search: curSearch,
+        });
+        const res = await fetch(`/api/academic/attendance?${qs.toString()}&_t=${Date.now()}`, {
+          headers: { 'X-Auth-Token': token },
+          cache: 'no-store',
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok || !d.ok) return showToast(d.error || 'Failed to load attendance sheet.', 'error');
+        currentRows = d.rows || [];
+        localDraft = {};
+        const clsSel = host.querySelector('#daClassSel');
+        const secSel = host.querySelector('#daSecSel');
+        clsSel.innerHTML = (d.classes || ['ALL']).map((c) => `<option value="${esc(c)}" ${c === curClass ? 'selected' : ''}>${esc(c === 'ALL' ? 'All Classes' : c)}</option>`).join('');
+        secSel.innerHTML = (d.sections || ['ALL']).map((s) => `<option value="${esc(s)}" ${s === curSection ? 'selected' : ''}>${esc(s === 'ALL' ? 'All Sections' : s)}</option>`).join('');
+        renderSheet();
+      };
+
+      host.querySelector('#daDateInp').addEventListener('change', (e) => { curDate = e.target.value; fetchSheet(); });
+      host.querySelector('#daClassSel').addEventListener('change', (e) => { curClass = e.target.value; fetchSheet(); });
+      host.querySelector('#daSecSel').addEventListener('change', (e) => { curSection = e.target.value; fetchSheet(); });
+      host.querySelector('#daStatSel').addEventListener('change', (e) => { curStatus = e.target.value; fetchSheet(); });
+      host.querySelector('#daSearchInp').addEventListener('input', (e) => { curSearch = e.target.value; fetchSheet(); });
+
+      host.querySelector('#daAllPresBtn').addEventListener('click', () => {
+        currentRows.forEach((r) => { localDraft[r.studentId] = 'PRESENT'; });
+        renderSheet();
+      });
+      host.querySelector('#daAllAbsBtn').addEventListener('click', () => {
+        currentRows.forEach((r) => { localDraft[r.studentId] = 'ABSENT'; });
+        renderSheet();
+      });
+
+      host.querySelector('#daSaveBtn').addEventListener('click', async (e) => {
+        const entries = currentRows
+          .map((r) => ({ studentId: r.studentId, status: localDraft[r.studentId] || (r.status === 'NOT_MARKED' ? '' : r.status) }))
+          .filter((x) => x.status === 'PRESENT' || x.status === 'ABSENT');
+        if (!entries.length) return showToast('Mark at least one student PRESENT or ABSENT before saving.', 'warning');
+        if (!window.confirm(`Save official daily attendance for ${entries.length} student(s) on ${curDate}?`)) return;
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        btn.textContent = 'Saving...';
         const res = await fetch('/api/academic/attendance', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Auth-Token': token },
-          body: JSON.stringify({
-            date: host.querySelector('#attDate').value,
-            subject: host.querySelector('#attSubj').value.trim(),
-            entries,
-          }),
+          body: JSON.stringify({ date: curDate, entries }),
         });
         const d = await res.json().catch(() => ({}));
-        if (!res.ok || !d.ok) return showToast(d.error || 'Failed to save attendance.', 'error');
-        showToast(`Attendance saved for ${d.updatedCount} student(s)!`, 'success');
+        if (!res.ok || !d.ok) {
+          btn.disabled = false;
+          btn.textContent = 'Save Attendance';
+          return showToast(d.error || 'Failed to save attendance.', 'error');
+        }
+        showToast(`Daily attendance saved for ${d.updatedCount} student(s)!`, 'success');
         closeModal();
         loadOverview();
       });
-    });
+
+      fetchSheet();
+    }, 'max-w-3xl');
   });
 
   container.querySelector('#openEnterMarksBtn')?.addEventListener('click', () => {
@@ -938,8 +1031,16 @@ export async function renderStudentPersonalAnalytics(container) {
       </section>
 
       <section class="student-card p-4 space-y-2.5">
-        <h3 class="font-headline text-sm font-bold text-[#1E1B4B]">Subject-Wise Attendance</h3>
-        ${renderBarChart(p.subjectAttendance || [], 'subject', 'percentage', '#0EA5E9', 'No subject-wise attendance sessions logged yet.')}
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h3 class="font-headline text-sm font-bold text-[#1E1B4B]">Today's Attendance</h3>
+            <p class="font-code text-xs text-slate-500">${esc(p.todayAttendance?.date || '')} • ${esc(p.student.department || '')} ${p.student.section ? '• ' + esc(p.student.section) : ''}</p>
+          </div>
+          <span class="px-3 py-1 rounded-full font-code text-xs font-bold border ${p.todayAttendance?.status === 'PRESENT' ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : p.todayAttendance?.status === 'ABSENT' ? 'bg-rose-100 text-rose-700 border-rose-200' : 'bg-slate-100 text-slate-600 border-slate-200'}">
+            ${p.todayAttendance?.status === 'NOT_YET_MARKED' ? 'NOT YET MARKED' : esc(p.todayAttendance?.status || 'NOT YET MARKED')}
+          </span>
+        </div>
+        ${p.todayAttendance?.status === 'NOT_YET_MARKED' ? `<p class="text-xs text-slate-500">Today's attendance has not been published yet.</p>` : ''}
       </section>
 
       <section class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -958,10 +1059,10 @@ export async function renderStudentPersonalAnalytics(container) {
         <div class="max-h-52 overflow-y-auto space-y-1.5 text-xs">
           ${p.attendanceHistory.length ? p.attendanceHistory.map((r) => `
             <div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50">
-              <span class="font-code">${esc(r.date)} • ${esc(r.subject)}</span>
-              <span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${r.status === 'Present' ? 'bg-emerald-100 text-emerald-700' : r.status === 'Late' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700'}">${esc(r.status)}</span>
+              <span class="font-code">${esc(r.date)}</span>
+              <span class="px-2 py-0.5 rounded-full font-code text-[10px] font-semibold ${r.status === 'PRESENT' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">${esc(r.status)}</span>
             </div>
-          `).join('') : '<p class="text-slate-400">No daily attendance sessions recorded yet.</p>'}
+          `).join('') : '<p class="text-slate-400">No daily attendance records published yet.</p>'}
         </div>
       </section>
 

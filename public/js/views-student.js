@@ -464,19 +464,29 @@ export function renderStudentHome(container) {
           </div>
         ` : ''}
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <!-- Attendance Circular Card -->
+          <!-- Daily Attendance Card (Today's Status + Overall) -->
           <div class="student-card card-3d p-4 space-y-3">
             <div class="flex items-center justify-between">
-              <h2 class="font-headline text-sm font-bold text-[#1E1B4B]">Live Attendance</h2>
+              <h2 class="font-headline text-sm font-bold text-[#1E1B4B]">Today's Attendance</h2>
               <a href="#student/analytics" class="text-[11px] font-code text-[#4F46E5] hover:underline">History</a>
             </div>
-            <div class="flex items-center gap-4">
-              <div class="relative w-20 h-20 shrink-0">
-                <svg class="w-20 h-20 -rotate-90" viewBox="0 0 80 80">
+            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="font-code text-[11px] text-slate-500">${esc(p.todayAttendance?.date || '')}</p>
+                <p class="text-[11px] text-slate-600 truncate">${esc(p.student?.department || '')} ${p.student?.section ? '• ' + esc(p.student.section) : ''}</p>
+              </div>
+              <span class="px-3 py-1 rounded-full font-code text-xs font-bold border shrink-0 ${p.todayAttendance?.status === 'PRESENT' ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : p.todayAttendance?.status === 'ABSENT' ? 'bg-rose-100 text-rose-700 border-rose-200' : 'bg-slate-100 text-slate-600 border-slate-200'}">
+                ${p.todayAttendance?.status === 'NOT_YET_MARKED' ? 'NOT YET MARKED' : esc(p.todayAttendance?.status || 'NOT YET MARKED')}
+              </span>
+            </div>
+            ${p.todayAttendance?.status === 'NOT_YET_MARKED' ? `<p class="text-[11px] text-slate-400">Today's attendance has not been published yet.</p>` : ''}
+            <div class="flex items-center gap-4 pt-1">
+              <div class="relative w-16 h-16 shrink-0">
+                <svg class="w-16 h-16 -rotate-90" viewBox="0 0 80 80">
                   <circle cx="40" cy="40" r="${radius}" fill="none" stroke="#E2E8F0" stroke-width="7"></circle>
                   <circle cx="40" cy="40" r="${radius}" fill="none" stroke="${attPct < 75 ? '#E11D48' : '#2563EB'}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${circum.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"></circle>
                 </svg>
-                <div class="absolute inset-0 flex items-center justify-center font-code text-sm font-bold text-[#1E1B4B]">${attPct}%</div>
+                <div class="absolute inset-0 flex items-center justify-center font-code text-xs font-bold text-[#1E1B4B]">${attPct}%</div>
               </div>
               <div class="grid grid-cols-3 gap-2 flex-1 text-center text-xs">
                 <div class="p-2 rounded-lg bg-slate-50"><span class="text-[10px] text-slate-500 block">Working</span><span class="font-code font-bold text-[#1E1B4B]">${p.workingDays || 0}</span></div>
@@ -484,13 +494,6 @@ export function renderStudentHome(container) {
                 <div class="p-2 rounded-lg bg-rose-50"><span class="text-[10px] text-rose-700 block">Absent</span><span class="font-code font-bold text-rose-700">${p.absentDays || 0}</span></div>
               </div>
             </div>
-            ${(p.subjectAttendance || []).length ? `
-              <div class="flex flex-wrap gap-1.5 pt-1">
-                ${p.subjectAttendance.slice(0, 4).map((sa) => `
-                  <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-[#4F46E5] font-code text-[10px] font-semibold">${esc(sa.subject)}: ${sa.percentage}%</span>
-                `).join('')}
-              </div>
-            ` : '<p class="text-[11px] text-slate-400">No subject-wise attendance sessions logged yet.</p>'}
           </div>
 
           <!-- Academic Performance Card -->

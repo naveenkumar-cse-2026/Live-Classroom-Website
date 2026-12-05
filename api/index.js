@@ -37,12 +37,17 @@ const {
   broadcastPushToDbSubscribers,
 } = require('./push-service');
 const {
+  getTodayIST,
+  computeAttendancePublishAt,
+  normalizeDailyStatus,
+  normalizeRegNo,
   staffCanAccessStudent,
   computeStudentAcademicProfile,
   computeAdminAnalyticsOverview,
   generateAiAcademicReport,
   validateExcelImportRows,
   applyExcelImport,
+  getDailyAttendanceSheet,
 } = require('./academic-service');
 
 // Auto-load .env in local development if environment variables are not pre-injected
@@ -2237,67 +2242,92 @@ module.exports = async function handler(req, res) {
       return sendJson(res, 200, { ok: true, profile: computeStudentAcademicProfile(db, stu) });
     }
 
+    if (reqPath === '/api/academic/attendance' && method === 'GET') {
+      if (!session || (session.role !== 'admin' && session.role !== 'teacher')) {
+        return sendJson(res, 403, { ok: false, error: 'Only authorized Admin or Staff can view the daily attendance register.' });
+      }
+      const staffUser = session.role === 'teacher' ? (db.teachers || []).find((t) => t && t.id === session.userId) : null;
+      const u = new URL(req.url || '', 'http://localhost');
+      const sheet = getDailyAttendanceSheet(db, {
+        date: u.searchParams.get('date') || getTodayIST(),
+        className: u.searchParams.get('className') || 'ALL',
+        section: u.searchParams.get('section') || 'ALL',
+        statusFilter: u.searchParams.get('status') || 'ALL',
+        search: u.searchParams.get('search') || '',
+        staffUser,
+      });
+      return sendJson(res, 200, { ok: true, ...sheet });
+    }
+
     if (reqPath === '/api/academic/attendance' && method === 'POST') {
       if (!session || (session.role !== 'admin' && session.role !== 'teacher')) {
-        return sendJson(res, 403, { ok: false, error: 'Only authorized Admin or Staff can record official attendance.' });
+        return sendJson(res, 403, { ok: false, error: 'Only authorized Admin or Staff can record official daily attendance.' });
       }
       const staffUser = session.role === 'teacher' ? (db.teachers || []).find((t) => t && t.id === session.userId) : null;
       const entries = Array.isArray(body.entries) ? body.entries : [body];
-      const dateStr = String(body.date || new Date().toISOString().slice(0, 10)).slice(0, 10);
-      const subject = String(body.subject || 'General').trim() || 'General';
+      const dateStr = String(body.date || getTodayIST()).slice(0, 10);
+      const nowIso = new Date().toISOString();
+      const publishAt = computeAttendancePublishAt(dateStr, nowIso);
       db.attendanceRecords = Array.isArray(db.attendanceRecords) ? db.attendanceRecords : [];
       db.academicAuditLogs = Array.isArray(db.academicAuditLogs) ? db.academicAuditLogs : [];
 
       let updatedCount = 0;
       for (const item of entries) {
         const studentId = String(item?.studentId || '').trim();
-        const status = ['Present', 'Absent', 'Late'].includes(item?.status) ? item.status : '';
+        const status = normalizeDailyStatus(item?.status);
         if (!studentId || !status) continue;
         const stu = (db.students || []).find((s) => s && s.id === studentId);
         if (!stu) continue;
         if (staffUser && !staffCanAccessStudent(staffUser, stu)) {
           return sendJson(res, 403, { ok: false, error: `Access denied for student ${stu.name} (outside assigned classes).` });
         }
+        const stuRegNorm = normalizeRegNo(stu.regNo);
+        // Unique constraint: 1 official daily attendance record per student + date
         const existingIdx = db.attendanceRecords.findIndex(
-          (r) => r && r.studentId === studentId && r.date === dateStr && r.subject === subject
+          (r) => r && String(r.date || '').slice(0, 10) === dateStr && (r.studentId === studentId || (stuRegNorm && normalizeRegNo(r.regNo) === stuRegNorm))
         );
-        const prevStatus = existingIdx >= 0 ? db.attendanceRecords[existingIdx].status : 'None';
+        const prevStatus = existingIdx >= 0 ? db.attendanceRecords[existingIdx].status : 'NOT_MARKED';
         const rec = {
-          id: existingIdx >= 0 ? db.attendanceRecords[existingIdx].id : `att-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+          id: existingIdx >= 0 ? db.attendanceRecords[existingIdx].id : `att-${studentId}-${dateStr}`,
           studentId,
+          regNo: stu.regNo || '',
+          className: stu.department || '',
+          section: stu.section || '',
           date: dateStr,
-          subject,
           status,
+          markedById: session.userId,
           markedBy: session.name || session.userId,
           markedByRole: session.role,
-          updatedAt: new Date().toISOString(),
+          markedAt: nowIso,
+          publishAt,
+          updatedAt: nowIso,
         };
         if (existingIdx >= 0) db.attendanceRecords[existingIdx] = rec;
         else db.attendanceRecords.unshift(rec);
 
-        // Recalculate student's aggregate attendance %
-        const stuAtt = db.attendanceRecords.filter((r) => r.studentId === studentId);
-        const pres = stuAtt.filter((r) => r.status === 'Present' || r.status === 'Late').length;
+        // Recalculate student's aggregate attendance % (1 record per date)
+        const stuAtt = db.attendanceRecords.filter((r) => r && r.studentId === studentId && r.status !== 'Holiday');
+        const pres = stuAtt.filter((r) => normalizeDailyStatus(r.status) === 'PRESENT').length;
         stu.attendance = stuAtt.length > 0 ? Math.round((pres / stuAtt.length) * 100) : stu.attendance;
 
         db.academicAuditLogs.unshift({
           id: 'aud-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
-          action: 'ATTENDANCE_UPDATE',
+          action: 'DAILY_ATTENDANCE_UPDATE',
           targetStudentId: studentId,
           targetStudentName: stu.name,
           actorId: session.userId,
           actorName: session.name || session.userId,
           actorRole: session.role,
-          summary: `${subject} (${dateStr}): ${prevStatus} -> ${status}`,
-          createdAt: new Date().toISOString(),
+          summary: `Daily (${dateStr}): ${prevStatus} -> ${status}`,
+          createdAt: nowIso,
         });
         updatedCount++;
       }
       if (db.academicAuditLogs.length > 300) db.academicAuditLogs = db.academicAuditLogs.slice(0, 300);
       db.revision = (db.revision || 1) + 1;
-      db.updatedAt = new Date().toISOString();
+      db.updatedAt = nowIso;
       await saveDb(db);
-      return sendJson(res, 200, { ok: true, updatedCount });
+      return sendJson(res, 200, { ok: true, updatedCount, date: dateStr, publishAt });
     }
 
     if (reqPath === '/api/academic/marks' && method === 'POST') {

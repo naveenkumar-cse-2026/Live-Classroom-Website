@@ -11,6 +11,41 @@ function normalizeRegNo(raw) {
   return String(raw || '').replace(/\s+/g, '').trim().toUpperCase();
 }
 
+function getTodayIST() {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+function computeAttendancePublishAt(dateStr, markedAtIso = new Date().toISOString()) {
+  const markedMs = Date.parse(markedAtIso) || Date.now();
+  const nineAmMs = Date.parse(`${dateStr}T09:00:00+05:30`);
+  if (!Number.isNaN(nineAmMs) && markedMs < nineAmMs) {
+    return new Date(nineAmMs).toISOString();
+  }
+  return new Date(markedMs).toISOString();
+}
+
+function isAttendancePublishedNow(record, nowMs = Date.now()) {
+  if (!record) return false;
+  if (record.publishAt) {
+    const pMs = Date.parse(record.publishAt);
+    if (!Number.isNaN(pMs)) return nowMs >= pMs;
+  }
+  const todayIST = getTodayIST();
+  if (record.date && record.date < todayIST) return true;
+  if (record.date === todayIST) {
+    const nineAmMs = Date.parse(`${todayIST}T09:00:00+05:30`);
+    return Number.isNaN(nineAmMs) ? true : nowMs >= nineAmMs;
+  }
+  return false;
+}
+
+function normalizeDailyStatus(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s === 'PRESENT' || s === 'P' || s === 'LATE' || s === 'L') return 'PRESENT';
+  if (s === 'ABSENT' || s === 'A') return 'ABSENT';
+  return '';
+}
+
 function findStudentByRegNo(students, regNo) {
   const norm = normalizeRegNo(regNo);
   if (!norm) return null;
@@ -63,18 +98,52 @@ function getStudentAssignmentList(db, student) {
     });
 }
 
-function computeStudentAcademicProfile(db, student) {
+function computeStudentAcademicProfile(db, student, options = {}) {
   const stuRegNorm = normalizeRegNo(student.regNo);
-  const attAll = (Array.isArray(db.attendanceRecords) ? db.attendanceRecords : [])
-    .filter((r) => r && (r.studentId === student.id || (stuRegNorm && normalizeRegNo(r.regNo) === stuRegNorm)) && r.status !== 'Holiday')
-    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const includeUnpublished = Boolean(options.includeUnpublished);
+  const nowMs = options.nowMs ?? Date.now();
+  const todayIST = options.todayIST || getTodayIST();
+
+  // Deduplicate to 1 official daily record per date (keeping latest updatedAt)
+  const byDate = new Map();
+  const rawAtt = (Array.isArray(db.attendanceRecords) ? db.attendanceRecords : [])
+    .filter((r) => r && (r.studentId === student.id || (stuRegNorm && normalizeRegNo(r.regNo) === stuRegNorm)) && r.status !== 'Holiday');
+
+  for (const r of rawAtt) {
+    const dKey = String(r.date || '').slice(0, 10);
+    if (!dKey) continue;
+    const prev = byDate.get(dKey);
+    if (!prev || String(r.updatedAt || '').localeCompare(String(prev.updatedAt || '')) >= 0) {
+      byDate.set(dKey, {
+        ...r,
+        date: dKey,
+        status: normalizeDailyStatus(r.status) || 'ABSENT',
+      });
+    }
+  }
+
+  const allDaily = [...byDate.values()].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const visibleDaily = includeUnpublished
+    ? allDaily
+    : allDaily.filter((r) => isAttendancePublishedNow(r, nowMs));
+
+  const todayRec = byDate.get(todayIST) || null;
+  const todayPublished = todayRec ? (includeUnpublished || isAttendancePublishedNow(todayRec, nowMs)) : false;
+  const todayAttendance = {
+    date: todayIST,
+    status: todayPublished && todayRec ? todayRec.status : 'NOT_YET_MARKED',
+    published: todayPublished,
+    publishAt: todayRec?.publishAt || '',
+    className: student.department || '',
+    section: student.section || '',
+  };
 
   const summaries = db.attendanceSummaries && typeof db.attendanceSummaries === 'object' ? db.attendanceSummaries : {};
   const summaryRec = summaries[student.id] || (stuRegNorm ? summaries[stuRegNorm] : null);
 
-  let workingDays = attAll.length;
-  let presentDays = attAll.filter((r) => r.status === 'Present' || r.status === 'Late').length;
-  let absentDays = attAll.filter((r) => r.status === 'Absent').length;
+  let workingDays = visibleDaily.length;
+  let presentDays = visibleDaily.filter((r) => r.status === 'PRESENT').length;
+  let absentDays = visibleDaily.filter((r) => r.status === 'ABSENT').length;
   let attendancePercentage = Number(student.attendance ?? 0);
 
   if (workingDays > 0) {
@@ -85,21 +154,6 @@ function computeStudentAcademicProfile(db, student) {
     absentDays = Number(summaryRec.absentDays ?? Math.max(0, workingDays - presentDays));
     attendancePercentage = Math.round((presentDays / workingDays) * 100);
   }
-
-  const subjAttMap = new Map();
-  for (const r of attAll) {
-    const subj = String(r.subject || 'General').trim();
-    if (!subjAttMap.has(subj)) subjAttMap.set(subj, { subject: subj, present: 0, total: 0 });
-    const entry = subjAttMap.get(subj);
-    entry.total += 1;
-    if (r.status === 'Present' || r.status === 'Late') entry.present += 1;
-  }
-  const subjectAttendance = [...subjAttMap.values()].map((s) => ({
-    subject: s.subject,
-    present: s.present,
-    total: s.total,
-    percentage: Math.round((s.present / s.total) * 100),
-  }));
 
   const marksAll = (Array.isArray(db.examMarks) ? db.examMarks : [])
     .filter((m) => m && (m.studentId === student.id || (stuRegNorm && normalizeRegNo(m.regNo) === stuRegNorm)))
@@ -186,7 +240,7 @@ function computeStudentAcademicProfile(db, student) {
     .slice(0, 5);
 
   const missingDataFlags = [];
-  if (attAll.length === 0) missingDataFlags.push('No daily attendance records logged yet.');
+  if (visibleDaily.length === 0) missingDataFlags.push('No daily attendance records published yet.');
   if (marksAll.length === 0) missingDataFlags.push('No examination or internal marks recorded yet.');
   if (assignments.length === 0) missingDataFlags.push('No assignments assigned yet.');
 
@@ -195,7 +249,7 @@ function computeStudentAcademicProfile(db, student) {
   const needsSupport = (workingDays > 0 && attendancePercentage < minAttendanceWarning) || (overallPerformance !== null && overallPerformance < 50);
 
   const timestamps = [
-    ...attAll.map((r) => r.updatedAt),
+    ...visibleDaily.map((r) => r.updatedAt),
     ...marksAll.map((m) => m.updatedAt),
     summaryRec?.updatedAt,
   ].filter(Boolean).sort();
@@ -214,6 +268,7 @@ function computeStudentAcademicProfile(db, student) {
       initials: student.initials || (student.name || 'S').slice(0, 2).toUpperCase(),
       status: student.status || 'Active',
     },
+    todayAttendance,
     attendancePercentage,
     minAttendanceWarning,
     lowAttendanceWarning,
@@ -221,9 +276,8 @@ function computeStudentAcademicProfile(db, student) {
     workingDays,
     presentDays,
     absentDays,
-    subjectAttendance,
-    attendanceRecordCount: attAll.length,
-    attendanceHistory: attAll.slice(0, 60),
+    attendanceRecordCount: visibleDaily.length,
+    attendanceHistory: visibleDaily.slice(0, 60),
     overallPerformance,
     totalMarksObtained: totalObtained,
     totalMaxMarks: totalMax,
@@ -679,8 +733,68 @@ function applyExcelImport({ db, type, rows = [], fileName = 'upload.xlsx', sheet
   return { ok: true, importRecord, validation: val };
 }
 
+function getDailyAttendanceSheet(db, { date = getTodayIST(), className = 'ALL', section = 'ALL', statusFilter = 'ALL', search = '', staffUser = null } = {}) {
+  const targetDate = String(date || getTodayIST()).slice(0, 10);
+  const allStudents = (Array.isArray(db.students) ? db.students : []).filter(Boolean);
+  const scoped = staffUser ? allStudents.filter((s) => staffCanAccessStudent(staffUser, s)) : allStudents;
+  const attList = Array.isArray(db.attendanceRecords) ? db.attendanceRecords : [];
+
+  const q = String(search || '').trim().toLowerCase();
+  const rows = [];
+  for (const stu of scoped) {
+    if (className && className !== 'ALL' && String(stu.department || '').trim().toLowerCase() !== className.toLowerCase()) continue;
+    if (section && section !== 'ALL' && String(stu.section || '').trim().toLowerCase() !== section.toLowerCase()) continue;
+    if (q && !String(stu.name || '').toLowerCase().includes(q) && !String(stu.regNo || '').toLowerCase().includes(q)) continue;
+
+    const stuRegNorm = normalizeRegNo(stu.regNo);
+    const rec = attList.find(
+      (r) => r && String(r.date || '').slice(0, 10) === targetDate && (r.studentId === stu.id || (stuRegNorm && normalizeRegNo(r.regNo) === stuRegNorm))
+    );
+    const status = rec ? (normalizeDailyStatus(rec.status) || 'ABSENT') : 'NOT_MARKED';
+    if (statusFilter && statusFilter !== 'ALL' && status !== statusFilter.toUpperCase()) continue;
+
+    rows.push({
+      studentId: stu.id,
+      regNo: stu.regNo,
+      name: stu.name,
+      className: stu.department || '',
+      section: stu.section || '',
+      date: targetDate,
+      status,
+      markedBy: rec?.markedBy || '',
+      markedAt: rec?.markedAt || rec?.updatedAt || '',
+      publishAt: rec?.publishAt || '',
+      published: rec ? isAttendancePublishedNow(rec) : false,
+    });
+  }
+
+  const totalStudents = rows.length;
+  const presentCount = rows.filter((r) => r.status === 'PRESENT').length;
+  const absentCount = rows.filter((r) => r.status === 'ABSENT').length;
+  const notMarkedCount = rows.filter((r) => r.status === 'NOT_MARKED').length;
+  const markedTotal = presentCount + absentCount;
+  const attendancePercentage = markedTotal > 0 ? Math.round((presentCount / markedTotal) * 100) : 0;
+
+  const classes = ['ALL', ...new Set(scoped.map((s) => s.department).filter(Boolean))];
+  const sections = ['ALL', ...new Set(scoped.map((s) => s.section).filter(Boolean))];
+  const savedDates = [...new Set(attList.map((r) => String(r?.date || '').slice(0, 10)).filter(Boolean))].sort().reverse().slice(0, 30);
+
+  return {
+    date: targetDate,
+    classes,
+    sections,
+    savedDates,
+    summary: { totalStudents, presentCount, absentCount, notMarkedCount, attendancePercentage },
+    rows,
+  };
+}
+
 module.exports = {
   normalizeRegNo,
+  getTodayIST,
+  computeAttendancePublishAt,
+  isAttendancePublishedNow,
+  normalizeDailyStatus,
   findStudentByRegNo,
   staffCanAccessStudent,
   computeStudentAcademicProfile,
@@ -688,4 +802,5 @@ module.exports = {
   generateAiAcademicReport,
   validateExcelImportRows,
   applyExcelImport,
+  getDailyAttendanceSheet,
 };
