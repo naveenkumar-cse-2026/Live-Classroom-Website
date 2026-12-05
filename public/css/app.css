@@ -322,6 +322,89 @@
   animation: welcomeFloatOrb 7s ease-in-out infinite;
 }
 
+/* =========================================================================
+   iOS-INSPIRED STUDENT AUTHENTICATION UI & MOTION GRAPHICS
+   ========================================================================= */
+.ios-auth-shell {
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+}
+@keyframes iosPageEnter {
+  0% { opacity: 0; transform: translateY(14px) scale(0.985); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes iosLogoPop {
+  0% { opacity: 0; transform: scale(0.84) translateY(8px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes iosPanelSlide {
+  0% { opacity: 0; transform: translateY(8px) scale(0.99); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes iosLockFloat {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-1.5px) rotate(-3deg); }
+}
+.ios-auth-enter {
+  animation: iosPageEnter 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.ios-logo-enter {
+  animation: iosLogoPop 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.ios-panel-enter {
+  animation: iosPanelSlide 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.ios-lock-icon {
+  animation: iosLockFloat 3.6s ease-in-out infinite;
+}
+.ios-card {
+  background: #FFFFFF;
+  border-radius: 26px;
+  border: 1px solid rgba(79, 70, 229, 0.11);
+  box-shadow: 0 20px 48px -16px rgba(37, 99, 235, 0.13), 0 4px 16px -4px rgba(15, 23, 42, 0.05);
+}
+.ios-segmented {
+  border-radius: 16px;
+  background: #FFFFFF;
+  border: 1px solid rgba(79, 70, 229, 0.12);
+  box-shadow: 0 4px 14px -4px rgba(79, 70, 229, 0.10);
+}
+.ios-segmented-btn {
+  border-radius: 12px;
+  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ios-input {
+  background: #F8FAFC;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 14px;
+  color: #0F172A;
+  font-family: 'Inter', 'Plus Jakarta Sans', system-ui, sans-serif;
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+}
+.ios-input::placeholder {
+  color: #94A3B8;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.ios-input:focus {
+  background: #FFFFFF;
+  border-color: #4F46E5;
+  box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.13);
+  outline: none;
+}
+.ios-btn {
+  border-radius: 16px;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, filter 0.2s ease;
+}
+.ios-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 24px -8px rgba(79, 70, 229, 0.42);
+  filter: brightness(1.03);
+}
+.ios-btn:active {
+  transform: scale(0.98);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -370,4 +453,87 @@
 }
 .welcome-orb {
   animation: welcomeFloatOrb 7s ease-in-out infinite;
+}
+
+/* =========================================================================
+   iOS-INSPIRED STUDENT AUTHENTICATION UI & MOTION GRAPHICS
+   ========================================================================= */
+.ios-auth-shell {
+  font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+}
+@keyframes iosPageEnter {
+  0% { opacity: 0; transform: translateY(14px) scale(0.985); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes iosLogoPop {
+  0% { opacity: 0; transform: scale(0.84) translateY(8px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes iosPanelSlide {
+  0% { opacity: 0; transform: translateY(8px) scale(0.99); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes iosLockFloat {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-1.5px) rotate(-3deg); }
+}
+.ios-auth-enter {
+  animation: iosPageEnter 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.ios-logo-enter {
+  animation: iosLogoPop 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.ios-panel-enter {
+  animation: iosPanelSlide 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.ios-lock-icon {
+  animation: iosLockFloat 3.6s ease-in-out infinite;
+}
+.ios-card {
+  background: #FFFFFF;
+  border-radius: 26px;
+  border: 1px solid rgba(79, 70, 229, 0.11);
+  box-shadow: 0 20px 48px -16px rgba(37, 99, 235, 0.13), 0 4px 16px -4px rgba(15, 23, 42, 0.05);
+}
+.ios-segmented {
+  border-radius: 16px;
+  background: #FFFFFF;
+  border: 1px solid rgba(79, 70, 229, 0.12);
+  box-shadow: 0 4px 14px -4px rgba(79, 70, 229, 0.10);
+}
+.ios-segmented-btn {
+  border-radius: 12px;
+  transition: all 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ios-input {
+  background: #F8FAFC;
+  border: 1.5px solid #E2E8F0;
+  border-radius: 14px;
+  color: #0F172A;
+  font-family: 'Inter', 'Plus Jakarta Sans', system-ui, sans-serif;
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease;
+}
+.ios-input::placeholder {
+  color: #94A3B8;
+  font-family: 'Inter', system-ui, sans-serif;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.ios-input:focus {
+  background: #FFFFFF;
+  border-color: #4F46E5;
+  box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.13);
+  outline: none;
+}
+.ios-btn {
+  border-radius: 16px;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, filter 0.2s ease;
+}
+.ios-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 24px -8px rgba(79, 70, 229, 0.42);
+  filter: brightness(1.03);
+}
+.ios-btn:active {
+  transform: scale(0.98);
 }

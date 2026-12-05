@@ -73,30 +73,30 @@ export function renderAuthView(container) {
   const domain = settings.domain || 'college.edu';
 
   container.innerHTML = `
-    <div class="theme-student min-h-screen">
-      <div class="student-shell-narrow flex flex-col justify-between p-5 min-h-screen">
+    <div class="theme-student ios-auth-shell min-h-screen">
+      <div class="student-shell-narrow ios-auth-enter flex flex-col justify-between p-5 sm:p-6 min-h-screen">
         <!-- Top Brand Header -->
         <header class="pt-6 pb-2 text-center space-y-3">
           <div class="flex justify-center mb-1">${renderSyncPill()}</div>
-          <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-tr from-[#2563EB] via-[#4F46E5] to-[#7C3AED] p-[2px] shadow-md mx-auto">
-            <div class="w-full h-full rounded-[14px] bg-white flex items-center justify-center overflow-hidden">
+          <div class="ios-logo-enter inline-flex items-center justify-center w-16 h-16 rounded-[20px] bg-gradient-to-tr from-[#2563EB] via-[#4F46E5] to-[#7C3AED] p-[2.5px] shadow-[0_12px_28px_-8px_rgba(79,70,229,0.35)] mx-auto">
+            <div class="w-full h-full rounded-[17.5px] bg-white flex items-center justify-center overflow-hidden">
               ${settings.logoDataUrl
                 ? `<img src="${esc(settings.logoDataUrl)}" class="w-full h-full object-cover" alt="Crest" />`
-                : `<span class="material-symbols-outlined text-[30px] text-[#4F46E5]">school</span>`}
+                : `<span class="material-symbols-outlined text-[32px] text-[#4F46E5]">school</span>`}
             </div>
           </div>
 
           <div>
-            <h1 class="font-headline text-2xl font-bold text-[#1E1B4B] tracking-tight">${esc(settings.shortName || 'Live AI Classroom')}</h1>
-            <p class="text-slate-500 text-xs mt-1">${esc(settings.collegeName || 'Academic Learning Portal')}</p>
+            <h1 class="text-2xl font-bold text-[#1E1B4B] tracking-tight">${esc(settings.shortName || 'Live AI Classroom')}</h1>
+            <p class="text-slate-500 text-xs font-medium mt-1">${esc(settings.collegeName || 'Academic Learning Portal')}</p>
           </div>
 
           <!-- Segmented Tab -->
-          <div class="p-1 rounded-xl bg-white border border-indigo-100 shadow-xs flex max-w-xs mx-auto mt-4">
-            <button id="loginTabBtn" type="button" class="btn-3d flex-1 py-2 rounded-lg bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white text-xs font-label font-semibold shadow-sm transition-all">
+          <div class="ios-segmented p-1.5 flex max-w-xs mx-auto mt-4 gap-1">
+            <button id="loginTabBtn" type="button" class="ios-segmented-btn flex-1 py-2.5 bg-gradient-to-r from-[#2563EB] to-[#4F46E5] text-white text-xs font-semibold shadow-sm">
               Student Sign In
             </button>
-            <button id="registerTabBtn" type="button" class="btn-3d flex-1 py-2 rounded-lg text-slate-500 hover:text-[#1E1B4B] text-xs font-label transition-all">
+            <button id="registerTabBtn" type="button" class="ios-segmented-btn flex-1 py-2.5 text-slate-500 hover:text-[#1E1B4B] text-xs font-medium">
               New Registration
             </button>
           </div>
@@ -105,18 +105,18 @@ export function renderAuthView(container) {
         <!-- Main Form Container -->
         <main class="my-auto py-4">
           <!-- STUDENT LOGIN PANEL -->
-          <div id="loginPanel" class="student-card card-3d p-6 space-y-4">
-            <div class="border-b border-slate-100 pb-3 flex items-center justify-between">
+          <div id="loginPanel" class="ios-card ios-panel-enter p-6 sm:p-7 space-y-5">
+            <div class="border-b border-slate-100 pb-3.5 flex items-center justify-between">
               <div>
-                <h2 class="font-headline text-lg font-bold text-[#1E1B4B]">Student Access</h2>
-                <p class="text-slate-500 text-xs">Sign in with your registered credentials</p>
+                <h2 class="text-lg font-bold text-[#1E1B4B] tracking-tight">Student Access</h2>
+                <p class="text-slate-500 text-xs mt-0.5">Sign in with your registered credentials</p>
               </div>
-              <span class="w-9 h-9 rounded-xl bg-indigo-50 text-[#4F46E5] flex items-center justify-center">
-                <span class="material-symbols-outlined text-[20px]">lock</span>
+              <span class="w-10 h-10 rounded-2xl bg-indigo-50 text-[#4F46E5] flex items-center justify-center">
+                <span class="material-symbols-outlined text-[20px] ios-lock-icon">lock</span>
               </span>
             </div>
 
-            <div id="studentLoginError" role="alert" class="hidden p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-label flex items-center gap-2">
+            <div id="studentLoginError" role="alert" class="hidden p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
               <span class="material-symbols-outlined text-[16px] text-rose-600 shrink-0">error</span>
               <span id="studentLoginErrorText"></span>
             </div>
@@ -126,32 +126,32 @@ export function renderAuthView(container) {
                 <label for="loginIdentifier" class="block text-xs font-semibold text-slate-600 mb-1.5">Register No., Email, or Full Name</label>
                 <div class="relative flex items-center">
                   <span class="material-symbols-outlined absolute left-3.5 text-slate-400 text-[18px] pointer-events-none">badge</span>
-                  <input id="loginIdentifier" type="text" autocomplete="username" placeholder="Enter register no., email, or name" class="glass-input w-full pl-10 pr-4 py-2.5 text-sm font-code placeholder-slate-400" />
+                  <input id="loginIdentifier" type="text" autocomplete="username" placeholder="Enter register no., email, or name" class="ios-input w-full pl-10 pr-4 py-3 text-sm" />
                 </div>
               </div>
 
               <div>
                 <div class="flex items-center justify-between mb-1.5">
                   <label for="loginPassword" class="block text-xs font-semibold text-slate-600">Password</label>
-                  <button id="forgotPwdBtn" type="button" class="text-xs font-code text-[#4F46E5] hover:underline">Forgot?</button>
+                  <button id="forgotPwdBtn" type="button" class="text-xs font-semibold text-[#4F46E5] hover:underline">Forgot?</button>
                 </div>
                 <div class="relative flex items-center">
                   <span class="material-symbols-outlined absolute left-3.5 text-slate-400 text-[18px] pointer-events-none">key</span>
-                  <input id="loginPassword" type="password" autocomplete="current-password" placeholder="Enter password" class="glass-input w-full pl-10 pr-12 py-2.5 text-sm font-code placeholder-slate-400" />
-                  <button id="togglePwdBtn" type="button" aria-label="Show password" aria-pressed="false" class="btn-3d absolute right-1.5 w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-[#1E1B4B] hover:bg-slate-100 touch-manipulation">
+                  <input id="loginPassword" type="password" autocomplete="current-password" placeholder="Enter password" class="ios-input w-full pl-10 pr-12 py-3 text-sm" />
+                  <button id="togglePwdBtn" type="button" aria-label="Show password" aria-pressed="false" class="absolute right-2 w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 hover:text-[#1E1B4B] hover:bg-slate-100 transition-colors touch-manipulation">
                     <span class="material-symbols-outlined text-[20px]">visibility</span>
                   </button>
                 </div>
               </div>
 
-              <button id="studentLoginSubmitBtn" type="submit" class="btn-3d w-full py-3 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] text-white font-label font-semibold text-sm shadow-md hover:shadow-lg flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
+              <button id="studentLoginSubmitBtn" type="submit" class="ios-btn w-full py-3.5 bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] text-white font-semibold text-sm shadow-md flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed">
                 <span id="studentLoginBtnIcon" class="material-symbols-outlined text-[18px]">login</span>
                 <span id="studentLoginBtnText">Sign In to Student Portal</span>
               </button>
             </form>
 
-            <div class="pt-3 border-t border-slate-100 text-center">
-              <a href="#admin/login" class="inline-flex items-center gap-1.5 text-xs font-label text-slate-500 hover:text-[#2563EB] transition-colors">
+            <div class="pt-3.5 border-t border-slate-100 text-center">
+              <a href="#admin/login" class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-[#2563EB] transition-colors">
                 <span class="material-symbols-outlined text-[15px] text-[#2563EB]">admin_panel_settings</span>
                 <span>Administrator Login →</span>
               </a>
@@ -159,64 +159,64 @@ export function renderAuthView(container) {
           </div>
 
           <!-- STUDENT REGISTER PANEL -->
-          <div id="registerPanel" class="hidden student-card card-3d p-6 space-y-4">
-            <div class="border-b border-slate-100 pb-3 flex items-center justify-between">
+          <div id="registerPanel" class="hidden ios-card ios-panel-enter p-6 sm:p-7 space-y-4">
+            <div class="border-b border-slate-100 pb-3.5 flex items-center justify-between">
               <div>
-                <h2 class="font-headline text-lg font-bold text-[#1E1B4B]">Student Registration</h2>
-                <p class="text-slate-500 text-xs">Create your student account</p>
+                <h2 class="text-lg font-bold text-[#1E1B4B] tracking-tight">Student Registration</h2>
+                <p class="text-slate-500 text-xs mt-0.5">Create your student account</p>
               </div>
-              <span class="w-9 h-9 rounded-xl bg-indigo-50 text-[#4F46E5] flex items-center justify-center">
+              <span class="w-10 h-10 rounded-2xl bg-indigo-50 text-[#4F46E5] flex items-center justify-center">
                 <span class="material-symbols-outlined text-[20px]">how_to_reg</span>
               </span>
             </div>
 
-            <div id="studentRegError" role="alert" class="hidden p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-label flex items-center gap-2">
+            <div id="studentRegError" role="alert" class="hidden p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
               <span class="material-symbols-outlined text-[16px] text-rose-600 shrink-0">error</span>
               <span id="studentRegErrorText"></span>
             </div>
 
             <form id="studentRegisterForm" class="space-y-3.5">
               <div>
-                <label class="block text-xs font-semibold text-slate-600 mb-1">Full Name</label>
-                <input id="regName" type="text" required placeholder="Enter full name" class="glass-input w-full px-3.5 py-2 text-xs placeholder-slate-400" />
+                <label class="block text-xs font-semibold text-slate-600 mb-1.5">Full Name</label>
+                <input id="regName" type="text" required placeholder="Enter full name" class="ios-input w-full px-3.5 py-2.5 text-xs sm:text-sm" />
               </div>
 
               <div>
-                <label class="block text-xs font-semibold text-slate-600 mb-1">Institutional Email</label>
-                <input id="regEmail" type="email" required placeholder="student@${esc(domain)}" class="glass-input w-full px-3.5 py-2 text-xs placeholder-slate-400" />
+                <label class="block text-xs font-semibold text-slate-600 mb-1.5">Institutional Email</label>
+                <input id="regEmail" type="email" required placeholder="student@${esc(domain)}" class="ios-input w-full px-3.5 py-2.5 text-xs sm:text-sm" />
               </div>
 
               <div>
-                <label class="block text-xs font-semibold text-slate-600 mb-1">Phone Number</label>
-                <input id="regPhone" type="tel" autocomplete="tel" placeholder="e.g. +91 9876543210" pattern="[0-9+\-\s()]{7,15}" class="glass-input w-full px-3.5 py-2 text-xs placeholder-slate-400" />
+                <label class="block text-xs font-semibold text-slate-600 mb-1.5">Phone Number</label>
+                <input id="regPhone" type="tel" autocomplete="tel" placeholder="e.g. +91 9876543210" pattern="[0-9+\-\s()]{7,15}" class="ios-input w-full px-3.5 py-2.5 text-xs sm:text-sm" />
               </div>
 
               <div class="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label class="block text-xs font-semibold text-slate-600 mb-1">Register Number</label>
-                  <input id="regNo" type="text" required placeholder="Enter register no." class="glass-input w-full px-3 py-2 text-xs font-code placeholder-slate-400" />
+                  <label class="block text-xs font-semibold text-slate-600 mb-1.5">Register Number</label>
+                  <input id="regNo" type="text" required placeholder="Enter register no." class="ios-input w-full px-3.5 py-2.5 text-xs sm:text-sm" />
                 </div>
                 <div>
-                  <label class="block text-xs font-semibold text-slate-600 mb-1">Section</label>
-                  <input id="regSection" type="text" value="Sec A" placeholder="e.g. Sec A" class="glass-input w-full px-3 py-2 text-xs" />
+                  <label class="block text-xs font-semibold text-slate-600 mb-1.5">Section</label>
+                  <input id="regSection" type="text" value="Sec A" placeholder="e.g. Sec A" class="ios-input w-full px-3.5 py-2.5 text-xs sm:text-sm" />
                 </div>
               </div>
 
               <div class="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label class="block text-xs font-semibold text-slate-600 mb-1">Department</label>
+                  <label class="block text-xs font-semibold text-slate-600 mb-1.5">Department</label>
                   ${departments.length > 0 ? `
-                    <select id="regDept" required class="glass-input w-full px-2.5 py-2 text-xs">
+                    <select id="regDept" required class="ios-input w-full px-3 py-2.5 text-xs sm:text-sm">
                       <option value="">Select department</option>
                       ${departments.map((d) => `<option value="${esc(d.shortName || d.name)}">${esc(d.shortName || d.name)}</option>`).join('')}
                     </select>
                   ` : `
-                    <input id="regDept" type="text" required placeholder="Enter department" class="glass-input w-full px-3 py-2 text-xs" />
+                    <input id="regDept" type="text" required placeholder="Enter department" class="ios-input w-full px-3.5 py-2.5 text-xs sm:text-sm" />
                   `}
                 </div>
                 <div>
-                  <label class="block text-xs font-semibold text-slate-600 mb-1">Year</label>
-                  <select id="regYear" class="glass-input w-full px-2.5 py-2 text-xs">
+                  <label class="block text-xs font-semibold text-slate-600 mb-1.5">Year</label>
+                  <select id="regYear" class="ios-input w-full px-3 py-2.5 text-xs sm:text-sm">
                     <option>Year 1</option>
                     <option>Year 2</option>
                     <option>Year 3</option>
@@ -227,8 +227,8 @@ export function renderAuthView(container) {
 
               ${programs.length > 0 ? `
                 <div>
-                  <label class="block text-xs font-semibold text-slate-600 mb-1">Academic Program</label>
-                  <select id="regProgram" class="glass-input w-full px-2.5 py-2 text-xs">
+                  <label class="block text-xs font-semibold text-slate-600 mb-1.5">Academic Program</label>
+                  <select id="regProgram" class="ios-input w-full px-3 py-2.5 text-xs sm:text-sm">
                     <option value="">Select program</option>
                     ${programs.map((p) => `<option value="${esc(p.code ? `${p.code} — ${p.name}` : p.name)}">${esc(p.code ? `${p.code} — ${p.name}` : p.name)}</option>`).join('')}
                   </select>
@@ -236,16 +236,16 @@ export function renderAuthView(container) {
               ` : ''}
 
               <div>
-                <label class="block text-xs font-semibold text-slate-600 mb-1">Create Password</label>
+                <label class="block text-xs font-semibold text-slate-600 mb-1.5">Create Password</label>
                 <div class="relative flex items-center">
-                  <input id="regPassword" type="password" required minlength="6" placeholder="Minimum 6 characters" class="glass-input w-full pl-3.5 pr-11 py-2 text-xs font-code placeholder-slate-400" />
-                  <button id="toggleRegPwdBtn" type="button" aria-label="Show password" class="btn-3d absolute right-1.5 w-8 h-8 rounded flex items-center justify-center text-slate-400 hover:text-[#1E1B4B]">
+                  <input id="regPassword" type="password" required minlength="6" placeholder="Minimum 6 characters" class="ios-input w-full pl-3.5 pr-11 py-2.5 text-xs sm:text-sm" />
+                  <button id="toggleRegPwdBtn" type="button" aria-label="Show password" class="absolute right-2 w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-[#1E1B4B] hover:bg-slate-100 transition-colors">
                     <span class="material-symbols-outlined text-[18px]">visibility</span>
                   </button>
                 </div>
               </div>
 
-              <button id="studentRegSubmitBtn" type="submit" class="btn-3d w-full py-2.5 rounded-xl bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] text-white font-label font-semibold text-xs shadow-md flex items-center justify-center gap-1.5 mt-2 disabled:opacity-60">
+              <button id="studentRegSubmitBtn" type="submit" class="ios-btn w-full py-3 bg-gradient-to-r from-[#2563EB] via-[#4F46E5] to-[#7C3AED] text-white font-semibold text-xs sm:text-sm shadow-md flex items-center justify-center gap-1.5 mt-2 disabled:opacity-60">
                 <span class="material-symbols-outlined text-[16px]">verified_user</span>
                 <span id="studentRegBtnText">Register &amp; Sign In</span>
               </button>
