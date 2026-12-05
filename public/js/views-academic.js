@@ -820,7 +820,12 @@ export async function renderAdminAcademicAnalytics(container, mode = 'admin') {
       host.querySelector('#daClassSel').addEventListener('change', (e) => { curClass = e.target.value; fetchSheet(); });
       host.querySelector('#daSecSel').addEventListener('change', (e) => { curSection = e.target.value; fetchSheet(); });
       host.querySelector('#daStatSel').addEventListener('change', (e) => { curStatus = e.target.value; fetchSheet(); });
-      host.querySelector('#daSearchInp').addEventListener('input', (e) => { curSearch = e.target.value; fetchSheet(); });
+      let daSearchTimer = null;
+      host.querySelector('#daSearchInp').addEventListener('input', (e) => {
+        curSearch = e.target.value;
+        clearTimeout(daSearchTimer);
+        daSearchTimer = setTimeout(() => fetchSheet(), 250);
+      });
 
       host.querySelector('#daAllPresBtn').addEventListener('click', () => {
         currentRows.forEach((r) => { localDraft[r.studentId] = 'PRESENT'; });

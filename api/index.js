@@ -113,6 +113,18 @@ function getSupabase() {
   }
 }
 
+async function supabaseGetVersionOnly() {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb.from('app_state').select('revision, updated_at').eq('id', 'singleton').single();
+    if (error || !data) return null;
+    return { revision: Number(data.revision) || 1, updatedAt: data.updated_at || new Date().toISOString() };
+  } catch {
+    return null;
+  }
+}
+
 async function supabaseGet(table, id = 'singleton') {
   const sb = getSupabase();
   if (!sb) return null;
@@ -300,6 +312,8 @@ function makeInitials(name = '') {
 // DATA PERSISTENCE & IN-MEMORY CACHE
 // =========================================================================
 let cachedDb = null;
+let cachedDbAt = 0;
+const DB_CACHE_TTL_MS = 3000;
 let cachedAuth = null;
 let cachedSessions = {};
 let sessionsLoaded = false;
@@ -560,12 +574,13 @@ function prepareDbForCloud(db) {
 }
 
 async function loadDb() {
-  if (cachedDb) return cachedDb;
+  if (cachedDb && (Date.now() - cachedDbAt) < DB_CACHE_TTL_MS) return cachedDb;
 
   // TIER 1: Supabase PostgreSQL (preferred — persistent across all Vercel regions)
   const fromSupabase = await supabaseGet('app_state');
   if (fromSupabase && typeof fromSupabase === 'object' && (fromSupabase.revision || fromSupabase.settings)) {
     cachedDb = fromSupabase;
+    cachedDbAt = Date.now();
     console.log('[Storage] Loaded db from Supabase (revision', fromSupabase.revision, ')');
     return cachedDb;
   }
@@ -638,6 +653,7 @@ async function loadAuth() {
 
 async function saveDb(db) {
   cachedDb = db;
+  cachedDbAt = Date.now();
   // Always write full state to local filesystem
   saveLocalFile('db.json', db);
 
@@ -750,7 +766,24 @@ function removeSession(token) {
 
 function sanitizeDbForClient(db) {
   const copy = JSON.parse(JSON.stringify(db));
+  // Strip private & heavy route-specific collections from /api/state (reduces egress by ~70%+)
   delete copy.pushSubscriptions;
+  delete copy.aiChatThreads;
+  delete copy.aiConversations;
+  delete copy.aiUsageLogs;
+  delete copy.aiQuizAttempts;
+  delete copy.academicAuditLogs;
+  delete copy.academicReports;
+  delete copy.academicImportHistory;
+  delete copy.attendanceRecords;
+  delete copy.attendanceSummaries;
+  delete copy.examMarks;
+  delete copy.notificationLogs;
+  delete copy.inAppNotifications;
+  delete copy.notificationReads;
+  delete copy.sentDeadlineReminders;
+  delete copy.personalReminders;
+  delete copy.smsLogs;
   if (Array.isArray(copy.students)) {
     copy.students.forEach((s) => {
       if (s) {
@@ -876,18 +909,57 @@ module.exports = async function handler(req, res) {
     const reqPath = extractReqPath(req);
     const method = (req.method || 'GET').toUpperCase();
 
-    // Clear per-request so every request reads fresh data from Supabase.
-    // This prevents Vercel warm-instance serving stale cachedDb across Lambdas.
-    if (
-      reqPath === '/api/state' ||
-      reqPath === '/api/version' ||
-      reqPath.startsWith('/api/ai/') ||
-      reqPath.startsWith('/api/push/') ||
-      reqPath.startsWith('/api/sms/') ||
-      reqPath.startsWith('/api/notifications') ||
-      reqPath.startsWith('/api/academic/')
-    ) {
+    // Fast-path lightweight endpoints BEFORE calling loadDb() / loadAuth()
+    // 1. Version (80-byte SELECT revision, updated_at — avoids 448KB full app_state read!)
+    if (reqPath === '/api/version' && method === 'GET') {
+      const ver = (await supabaseGetVersionOnly()) || (cachedDb ? { revision: cachedDb.revision || 1, updatedAt: cachedDb.updatedAt } : null) || { revision: 1, updatedAt: new Date().toISOString() };
+      return sendJson(res, 200, {
+        revision: ver.revision,
+        updatedAt: ver.updatedAt,
+        authEnabled: true,
+        serverVersion: '3.2-egress-optimized'
+      });
+    }
+
+    // 2. Public Config
+    if (reqPath === '/api/config' && method === 'GET') {
+      const url = process.env.SUPABASE_URL || '';
+      const anonKey = process.env.SUPABASE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || '';
+      const vapid = getVapidConfig();
+      return sendJson(res, 200, {
+        ok: true,
+        supabaseUrl: url,
+        supabaseAnonKey: anonKey,
+        realtimeEnabled: Boolean(url && anonKey),
+        vapidPublicKey: vapid.configured ? vapid.publicKey : '',
+        pushEnabled: vapid.configured,
+      });
+    }
+
+    // 3. Health (lightweight version query, zero full app_state read)
+    if (reqPath === '/api/health' && method === 'GET') {
+      const hasSecret = !!(process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SECRET_KEY);
+      const hasKey = hasSecret || !!(process.env.SUPABASE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY);
+      const sbConfigured = !!(process.env.SUPABASE_URL && hasKey);
+      const ver = await supabaseGetVersionOnly();
+      return sendJson(res, 200, {
+        ok: true,
+        authEnabled: true,
+        serverVersion: '3.2-egress-optimized',
+        revision: ver?.revision || cachedDb?.revision || 1,
+        serverTime: new Date().toISOString(),
+        storage: {
+          supabase: sbConfigured ? 'configured' : 'not-configured',
+          supabaseServiceKey: hasSecret,
+          upstash: !!(process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL)
+        }
+      });
+    }
+
+    // Invalidate 3s read cache on all write operations so writes always read fresh state
+    if (method !== 'GET') {
       cachedDb = null;
+      cachedDbAt = 0;
     }
 
     // Extract authentication token
@@ -902,7 +974,8 @@ module.exports = async function handler(req, res) {
     }
 
     const db = await loadDb();
-    const auth = await loadAuth();
+    const needsAuthDoc = reqPath.startsWith('/api/auth/') || reqPath.startsWith('/api/admin/') || (reqPath === '/api/state' && (method === 'PUT' || method === 'POST'));
+    const auth = needsAuthDoc ? await loadAuth() : (cachedAuth || getInitialAuth());
 
     // =====================================================================
     // ENDPOINTS
@@ -1023,20 +1096,14 @@ module.exports = async function handler(req, res) {
         }
       }
 
-      // If we don't have buffer yet but have fileUrl (e.g. Supabase Storage URL)
-      if (!buffer && fileUrl) {
-        try {
-          const fetchRes = await fetch(fileUrl);
-          if (fetchRes.ok) {
-            const arrayBuf = await fetchRes.arrayBuffer();
-            buffer = Buffer.from(arrayBuf);
-            if (fetchRes.headers.get('content-type')) {
-              mimeType = fetchRes.headers.get('content-type');
-            }
-          }
-        } catch (fetchErr) {
-          console.warn('[Download] Proxy fetch error:', fetchErr?.message);
-        }
+      // Redirect directly to Supabase Storage public URL with cache headers instead of buffering through Node
+      if (!buffer && fileUrl && /^https?:\/\//i.test(fileUrl)) {
+        res.writeHead(302, {
+          Location: fileUrl,
+          'Cache-Control': 'public, max-age=86400',
+          'Access-Control-Allow-Origin': '*'
+        });
+        return res.end();
       }
 
       if (!buffer) {

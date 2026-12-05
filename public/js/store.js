@@ -267,8 +267,10 @@ class RealTimeStore {
             console.log('[Realtime] Subscribed to Supabase real-time updates ✓');
             this._realtimeSubscribed = true;
             this.syncMode = 'supabase-realtime';
+            this._startPolling();
           } else if (status === 'CHANNEL_ERROR' || status === 'CLOSED') {
             this._realtimeSubscribed = false;
+            this._startPolling();
             if (err) console.warn('[Realtime] Channel status:', status, err);
           }
         });
@@ -283,14 +285,22 @@ class RealTimeStore {
     this.authApiReady = false;
     this._startPolling();
 
-    // Register visibility and focus listeners for instant sync when student switches tabs
+    // Register visibility and focus listeners using lightweight version check (with 5s cooldown)
     if (typeof window !== 'undefined' && !this._syncListenersAttached) {
-      window.addEventListener('focus', () => {
-        this._refreshFromServer({ silent: false });
-      });
+      let lastFocusCheckAt = 0;
+      const onResume = () => {
+        const now = Date.now();
+        if (now - lastFocusCheckAt < 5000) return;
+        lastFocusCheckAt = now;
+        this._checkVersionAndRefresh();
+      };
+      window.addEventListener('focus', onResume);
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-          this._refreshFromServer({ silent: false });
+        if (document.visibilityState === 'visible') onResume();
+      });
+      window.addEventListener('beforeunload', () => {
+        if (this.realtimeChannel && this.realtimeClient) {
+          try { this.realtimeClient.removeChannel(this.realtimeChannel); } catch {}
         }
       });
       this._syncListenersAttached = true;
@@ -430,40 +440,31 @@ class RealTimeStore {
   }
   // ===========================================================================
 
+  async _checkVersionAndRefresh({ silent = false } = {}) {
+    if (this.isSaving) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    try {
+      const res = await fetch(`/api/version?_t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const info = await res.json();
+      const serverRev = Number(info.revision) || 0;
+      const localRev = Number(this.state.revision) || 0;
+      const serverUp = String(info.updatedAt || '');
+      const localUp = String(this.state.updatedAt || '');
+      if (serverRev !== localRev || (serverUp && serverUp !== localUp)) {
+        await this._refreshFromServer({ silent });
+      }
+      this.serverConnected = true;
+    } catch {
+      this.serverConnected = false;
+    }
+  }
+
   _startPolling() {
     if (this.pollTimer) clearInterval(this.pollTimer);
-    this.pollTimer = setInterval(async () => {
-      if (this.isSaving) return;
-      try {
-        const res = await fetch(`/api/version?_t=${Date.now()}`, {
-          cache: 'no-store',
-          headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
-        });
-        if (!res.ok) return;
-        const info = await res.json();
-        const serverRev = Number(info.revision) || 0;
-        const localRev = Number(this.state.revision) || 0;
-        const serverUp = String(info.updatedAt || '');
-        const localUp = String(this.state.updatedAt || '');
-
-        if (serverRev !== localRev || (serverUp && serverUp !== localUp)) {
-          const stateRes = await fetch(`/api/state?_t=${Date.now()}`, {
-            cache: 'no-store',
-            headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
-          });
-          if (stateRes.ok) {
-            const fresh = this._sanitizeState(await stateRes.json());
-            const latestAct = fresh.activityLog?.[0]?.text || null;
-            this.state = fresh;
-            this._saveLocal(this.state);
-            this._notify(latestAct);
-          }
-        }
-        this.serverConnected = true;
-      } catch {
-        this.serverConnected = false;
-      }
-    }, 1000);
+    // Poll every 30s when Supabase Realtime is active, or 10s as fallback (never 1s!)
+    const intervalMs = this._realtimeSubscribed ? 30000 : 10000;
+    this.pollTimer = setInterval(() => this._checkVersionAndRefresh(), intervalMs);
   }
 
   subscribe(fn) {
@@ -592,21 +593,27 @@ class RealTimeStore {
 
   async _refreshFromServer({ silent = false } = {}) {
     if (typeof window === 'undefined' || (window.location.protocol !== 'http:' && window.location.protocol !== 'https:')) return;
-    try {
-      const res = await fetch(`/api/state?_t=${Date.now()}`, {
-        cache: 'no-store',
-        headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
-      });
-      const ct = (res.headers.get('content-type') || '').toLowerCase();
-      if (res.ok && ct.includes('application/json')) {
-        const fresh = this._sanitizeState(await res.json());
-        const latestAct = fresh.activityLog?.[0]?.text || null;
-        this.state = fresh;
-        this._saveLocal(this.state);
-        this.serverConnected = true;
-        if (!silent) this._notify(latestAct);
-      }
-    } catch {}
+    if (this._refreshInFlight) return this._refreshInFlight;
+    this._refreshInFlight = (async () => {
+      try {
+        const res = await fetch(`/api/state?_t=${Date.now()}`, {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
+        });
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && ct.includes('application/json')) {
+          const fresh = this._sanitizeState(await res.json());
+          const latestAct = fresh.activityLog?.[0]?.text || null;
+          this.state = fresh;
+          this._saveLocal(this.state);
+          this.serverConnected = true;
+          if (!silent) this._notify(latestAct);
+        }
+      } catch {}
+    })().finally(() => {
+      this._refreshInFlight = null;
+    });
+    return this._refreshInFlight;
   }
 
   async _parseApiResponse(res, fallbackError) {
